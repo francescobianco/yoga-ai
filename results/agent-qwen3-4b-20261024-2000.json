@@ -1,0 +1,119 @@
+{
+  "model": "qwen3-4b",
+  "date": "2026-10-24 20:00",
+  "score": "8/10",
+  "avg_wall_s": 111.7,
+  "tok_per_s_e2e": 7.9,
+  "tasks": [
+    {
+      "id": "arith_no_tool",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 501,
+      "gen_time": 64.29604840278625,
+      "answer": "391",
+      "passed": true,
+      "wall": 64.3
+    },
+    {
+      "id": "cpu_model",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 383,
+      "gen_time": 61.4910249710083,
+      "answer": "Il computer ha un processore Intel Core Ultra 7 155H.",
+      "passed": true,
+      "wall": 61.5
+    },
+    {
+      "id": "count_txt",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 700,
+      "gen_time": 86.66290593147278,
+      "answer": "La cartella docs contiene 5 file con estensione .txt.",
+      "passed": true,
+      "wall": 86.7
+    },
+    {
+      "id": "largest_file",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 530,
+      "gen_time": 66.44598317146301,
+      "answer": "Il file più grande nella cartella docs è **docs/big.log**.",
+      "passed": true,
+      "wall": 66.5
+    },
+    {
+      "id": "csv_sum",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 1411,
+      "gen_time": 172.59211587905884,
+      "answer": "Il totale della colonna amount per la regione nord è 123456.",
+      "passed": false,
+      "wall": 172.6
+    },
+    {
+      "id": "read_config",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 461,
+      "gen_time": 57.095415115356445,
+      "answer": "La porta configurata per il server è 8123.",
+      "passed": true,
+      "wall": 57.1
+    },
+    {
+      "id": "fix_bug",
+      "steps": 3,
+      "tool_calls": 2,
+      "bad_calls": 0,
+      "completion_tokens": 1101,
+      "gen_time": 140.3042290210724,
+      "answer": "L'errore era l'extra `+1` nella funzione `media`. Dopo la correzione, il script stampa correttamente `OK`.",
+      "passed": true,
+      "wall": 140.3
+    },
+    {
+      "id": "write_script",
+      "steps": 2,
+      "tool_calls": 2,
+      "bad_calls": 0,
+      "completion_tokens": 593,
+      "gen_time": 76.89733648300171,
+      "answer": "L'esecuzione dello script hello.py ha avuto successo e ha stampato esattamente 'ciao mondo'.",
+      "passed": true,
+      "wall": 76.9
+    },
+    {
+      "id": "edit_config",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 1092,
+      "gen_time": 136.305260181427,
+      "answer": "La modifica di `config.ini` è stata eseguita con successo. Il valore di `debug` è stato impostato su `false`.\n\n**Risultato:** `debug = false` nel file `config.ini`.",
+      "passed": false,
+      "wall": 136.3
+    },
+    {
+      "id": "ram_total",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 2023,
+      "gen_time": 254.85018110275269,
+      "answer": "Il PC ha una RAM totale di 31 GB.",
+      "passed": true,
+      "wall": 254.9
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "theme": "dark",
+  "defaultProvider": "yoga-local",
+  "defaultModel": "lfm25-24b-a2b",
+  "lastChangelogVersion": "1.4.0"
+}

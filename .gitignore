@@ -29,3 +29,15 @@ Homestead.json
 .env.production
 .phpactor.json
 auth.json
+
+# yoga-ai
+models/*.gguf
+bin/
+vendor/llama.cpp/
+results/*.jsonl
+vendor/vulkansdk/
+.idea/
+pi/agent/sessions/
+pi/agent/auth.json
+results/server.log
+pi/agent/models-store.json
