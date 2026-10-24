@@ -1,0 +1,29 @@
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 4087f97..27a24b1 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -2876,11 +2876,24 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+         rm_stdq = 2;
+         rm_stdq_int = 2;
+     }
++    // yoga-ai: override per tuning (es. Meteor Lake Xe-LPG)
++    auto const &env_u32 = [](const char * name, uint32_t def) {
++        const char * v = getenv(name);
++        return v ? (uint32_t) atoi(v) : def;
++    };
++    rm_stdq     = env_u32("GGML_VK_RM_STDQ", rm_stdq);
++    rm_kq       = env_u32("GGML_VK_RM_KQ", rm_kq);
++    rm_stdq_int = env_u32("GGML_VK_RM_STDQ_INT", rm_stdq_int);
++    rm_kq_int   = env_u32("GGML_VK_RM_KQ_INT", rm_kq_int);
++    const uint32_t rm_id_env = env_u32("GGML_VK_RM_ID", 0);
+     // RDNA3/4: above four columns, static 4 rows for all types bench faster than the default
+     const bool is_rdna3_or_4 = device->vendor_id == VK_VENDOR_ID_AMD && (device->architecture == AMD_RDNA3 || device->architecture == AMD_RDNA4);
+     auto const &rm_int_n = [&](uint32_t rows, uint32_t i) { return (is_rdna3_or_4 && i >= 4) ? 4u : rows; };
+     // RDNA3/4 and NVIDIA except pre-Turing: use 4 rows for MUL_MAT_ID MMVQ.
+     auto const &rm_id = [&](uint32_t rows) {
++        if (rm_id_env) {
++            return rm_id_env;
++        }
+         if (device->vendor_id == VK_VENDOR_ID_NVIDIA &&
+             device->architecture != vk_device_architecture::NVIDIA_PRE_TURING) {
+             return 4u;

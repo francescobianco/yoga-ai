@@ -82,6 +82,8 @@ Misure del 2026-10-24, profilo energetico `balanced` (prima di `system-tune.sh a
 | Modello | Quant | Engine | Score agent | Decode tok/s | s/task | Note |
 |---|---|---|---|---|---|---|
 | **LFM2.5-24B-A2B** | QAD-Q4_0 (13,6 GB) | **llama.cpp nostro**, `-bs` | **10/10** | **22,5** (bench 23,9) | **34** | modello consigliato attuale |
+| LFM2.5-24B-A2B "yoga" | QAD-Q4_0 + testa q8_0 | llama.cpp nostro, `-bs` | 9/10 ⚠️ | **25,5** (bench 25,4) | 30 | sperimentale: `csv_sum` sbaglia 4 volte su 4, vedi docs |
+| LFM2.5-24B-A2B | UD-Q3_K_XL (Unsloth) | llama.cpp nostro | n/d | 13,5 (bench) | n/d | expert IQ3_XXS: kernel lenti su Intel |
 | LFM2.5-24B-A2B | QAD-Q4_0 | llama.cpp nostro, senza `-bs` | 10/10 | 16,2 | 43 | |
 | LFM2.5-24B-A2B | QAD-Q4_0 | LM Studio Vulkan | n/d | GPU hang | n/d | `ErrorDeviceLost` (watchdog i915) |
 | LFM2.5-24B-A2B | QAD-Q4_0 | LM Studio CPU | n/d | 3,5 | n/d | |
@@ -94,3 +96,7 @@ Misure del 2026-10-24, profilo energetico `balanced` (prima di `system-tune.sh a
 2. **`--backend-sampling`**: campionamento su GPU, evita la sincronizzazione per token. Vale +39% in llama-server.
 3. Peggiorano invece: `GGML_VK_FORCE_MMVQ=1` (-10% su Q4_0) e lo speculative DSpark (5x più lento).
 4. Prefill: `-ub 512` dà circa 310 tok/s su 2k token, senza GPU hang.
+5. **Testa del vocabolario in q8_0** (`scripts/retype-head.sh`): il mat-vec q6_K su Intel è lentissimo (20 ms/token su 75). In q8_0 dà +13% in decode e +22% in prefill. Ha però un effetto sulla qualità ancora da verificare.
+
+Il diario completo delle misure è in [docs/vulkan-xe-lpg-tuning.md](docs/vulkan-xe-lpg-tuning.md). Le patch a llama.cpp
+stanno in `patches/` e `build-llama.sh` le applica.

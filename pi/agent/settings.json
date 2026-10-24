@@ -2,5 +2,10 @@
   "theme": "dark",
   "defaultProvider": "yoga-local",
   "defaultModel": "lfm25-24b-a2b",
-  "lastChangelogVersion": "1.4.0"
+  "lastChangelogVersion": "1.4.0",
+  "compaction": {
+    "enabled": true,
+    "reserveTokens": 22000,
+    "keepRecentTokens": 4000
+  }
 }

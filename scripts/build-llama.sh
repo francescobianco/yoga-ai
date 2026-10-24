@@ -10,7 +10,13 @@ REF="${1:-master}"
 if [ ! -d "$SRC/.git" ]; then
   git clone --depth 1 https://github.com/ggml-org/llama.cpp "$SRC"
 fi
-[ "$REF" = keep ] || { git -C "$SRC" fetch --depth 1 origin "$REF"; git -C "$SRC" checkout -q FETCH_HEAD; }
+[ "$REF" = keep ] || { git -C "$SRC" fetch --depth 1 origin "$REF"; git -C "$SRC" reset -q --hard; git -C "$SRC" checkout -q FETCH_HEAD; }
+
+# Patch yoga-ai (patches/*.patch), applicate in ordine sopra upstream
+for p in "$ROOT"/patches/*.patch; do
+  [ -e "$p" ] || continue
+  git -C "$SRC" apply --check "$p" 2>/dev/null && git -C "$SRC" apply "$p" && echo "patch: $(basename "$p")"
+done
 
 # Il glslc di Ubuntu 24.04 (shaderc 2023.8) NON supporta GL_EXT_integer_dot_product:
 # senza, ggml-vulkan perde il path DP4a (MMVQ) -> decode molto più lento su Intel.

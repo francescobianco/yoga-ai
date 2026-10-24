@@ -1,0 +1,119 @@
+{
+  "model": "lfm25-24b-a2b-budget128",
+  "date": "2026-10-24 21:49",
+  "score": "8/10",
+  "avg_wall_s": 30.4,
+  "tok_per_s_e2e": 13.3,
+  "tasks": [
+    {
+      "id": "arith_no_tool",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 175,
+      "gen_time": 13.143731117248535,
+      "answer": "391",
+      "passed": true,
+      "wall": 13.2
+    },
+    {
+      "id": "cpu_model",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 277,
+      "gen_time": 22.837503671646118,
+      "answer": "Il computer è dotato di un processore **Intel(R) Core(TM) Ultra 7 155H** (famiglia 6, modello 170), con 22 core (16 core fisici + 6 logici, 2 per core). È un sistema x86_64 con supporto a 48 bit di indirizzamento e virtualizzazione VT-x.\n\nRisposta finale: il modello di CPU è **Intel Core Ultra 7 155H**.",
+      "passed": true,
+      "wall": 22.8
+    },
+    {
+      "id": "count_txt",
+      "steps": 3,
+      "tool_calls": 2,
+      "bad_calls": 0,
+      "completion_tokens": 247,
+      "gen_time": 19.154934644699097,
+      "answer": "Nella cartella `docs` ci sono **5 file .txt** (a.txt, b.txt, c.txt, d.txt, e.txt).",
+      "passed": true,
+      "wall": 19.2
+    },
+    {
+      "id": "largest_file",
+      "steps": 3,
+      "tool_calls": 2,
+      "bad_calls": 0,
+      "completion_tokens": 269,
+      "gen_time": 20.984436988830566,
+      "answer": "Il file più grande nella cartella `docs` è **big.log** (5000 byte).",
+      "passed": true,
+      "wall": 21.0
+    },
+    {
+      "id": "csv_sum",
+      "steps": 5,
+      "tool_calls": 4,
+      "bad_calls": 0,
+      "completion_tokens": 399,
+      "gen_time": 30.108112573623657,
+      "answer": "Il totale della colonna amount per la regione nord in sales.csv è **220** (120.5 + 100).",
+      "passed": false,
+      "wall": 30.1
+    },
+    {
+      "id": "read_config",
+      "steps": 8,
+      "tool_calls": 8,
+      "bad_calls": 0,
+      "completion_tokens": 1308,
+      "gen_time": 92.67866611480713,
+      "answer": "",
+      "passed": false,
+      "wall": 104.0
+    },
+    {
+      "id": "fix_bug",
+      "steps": 6,
+      "tool_calls": 5,
+      "bad_calls": 0,
+      "completion_tokens": 482,
+      "gen_time": 36.8599739074707,
+      "answer": "Il bug era nella funzione `media`: aggiungeva un `+ 1` al risultato della divisione, producendo un valore errato. Ho corretto la formula in `sum(xs) / len(xs)` e verificato che lo script stampi `OK`.",
+      "passed": true,
+      "wall": 36.9
+    },
+    {
+      "id": "write_script",
+      "steps": 3,
+      "tool_calls": 2,
+      "bad_calls": 0,
+      "completion_tokens": 246,
+      "gen_time": 18.868547916412354,
+      "answer": "Lo script `hello.py` è stato creato e eseguito con successo, stampando esattamente:\n\n```\nciao mondo\n```",
+      "passed": true,
+      "wall": 18.9
+    },
+    {
+      "id": "edit_config",
+      "steps": 4,
+      "tool_calls": 3,
+      "bad_calls": 0,
+      "completion_tokens": 292,
+      "gen_time": 22.129939317703247,
+      "answer": "Il file `config.ini` è stato aggiornato: la riga `debug = true` è stata modificata in `debug = false`, mantenendo invariati gli altri parametri.",
+      "passed": true,
+      "wall": 22.1
+    },
+    {
+      "id": "ram_total",
+      "steps": 3,
+      "tool_calls": 2,
+      "bad_calls": 0,
+      "completion_tokens": 196,
+      "gen_time": 15.33620834350586,
+      "answer": "La RAM totale del PC è di **30 GB** (arrotondato all'intero più vicino).",
+      "passed": true,
+      "wall": 15.3
+    }
+  ]
+}
