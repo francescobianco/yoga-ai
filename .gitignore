@@ -44,3 +44,4 @@ results/server.log
 pi/agent/models-store.json
 results/*.log
 scripts/__pycache__/
+eval/data/

@@ -4,7 +4,7 @@
 Serve per provare tipi con kernel più veloci su Arc Xe-LPG senza riquantizzare il resto
 (llama-quantize riquantizzerebbe anche gli expert IQ4_XS, perdendo qualità).
 
-Uso: scripts/retype.py in.gguf out.gguf 'regex=tipo' ['regex=tipo' ...]
+Uso: scripts/retype.py [--imatrix file.gguf] in.gguf out.gguf 'regex=tipo' ['regex=tipo' ...]
      tipi: f16, f32, bf16, q8_0, q5_0, q5_1, q4_0, q4_1 (numpy) e q4_k, q5_k, q6_k, q2_k, q3_k
      (via ggml_quantize_chunk di libggml-base, senza imatrix)
      es.  scripts/retype.py in.gguf out.gguf '^output\\.weight$=q8_0' 'hc_.*_up=f16'
@@ -28,8 +28,24 @@ TYPES = {"f16": T.F16, "f32": T.F32, "bf16": T.BF16, "q8_0": T.Q8_0, "q5_0": T.Q
 GGML_TYPES = {T.Q2_K, T.Q3_K, T.Q4_K, T.Q5_K, T.Q6_K}  # quantizzati dalla libreria C
 
 
-def ggml_quantize(f, qtype):
-    """Quantizza f (righe x colonne, float32) con ggml_quantize_chunk; ritorna uint8 (righe, byte/riga)."""
+def load_imatrix(path):
+    """imatrix GGUF (llama-imatrix): nome tensore -> importanza per colonna, (n_expert, n_col) o (n_col,)."""
+    r = gguf.GGUFReader(path)
+    t = {x.name: np.asarray(x.data, dtype=np.float32) for x in r.tensors}
+    out = {}
+    for k, s2 in t.items():
+        if not k.endswith(".in_sum2"):
+            continue
+        name = k[:-len(".in_sum2")]
+        cnt = t[name + ".counts"].reshape(-1, 1) if s2.ndim == 2 else t[name + ".counts"].reshape(())
+        with np.errstate(divide="ignore", invalid="ignore"):
+            out[name] = np.where(cnt > 0, s2 / cnt, np.nan)
+    return out
+
+
+def ggml_quantize(f, qtype, imat=None):
+    """Quantizza f (righe x colonne, float32) con ggml_quantize_chunk; ritorna uint8 (righe, byte/riga).
+    imat: importanza per colonna (n_col,) oppure per expert (n_expert, n_col) con f di forma (n_expert, righe, n_col)."""
     import ctypes
     lib = getattr(ggml_quantize, "lib", None)
     if lib is None:
@@ -38,17 +54,34 @@ def ggml_quantize(f, qtype):
         lib.ggml_quantize_chunk.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64,
                                             ctypes.c_int64, ctypes.c_int64, ctypes.c_void_p]
         ggml_quantize.lib = lib
-    f = np.ascontiguousarray(f.reshape(-1, f.shape[-1]), dtype=np.float32)
-    nrows, ncols = f.shape
     bs, ts = gguf.GGML_QUANT_SIZES[qtype]
-    out = np.empty((nrows, ncols // bs * ts), dtype=np.uint8)
-    n = lib.ggml_quantize_chunk(int(qtype), f.ctypes.data, out.ctypes.data, 0, nrows, ncols, None)
-    assert n == out.nbytes, (n, out.nbytes)
-    return out
+    ncols = f.shape[-1]
+    # un blocco per expert (ognuno con la sua imatrix), oppure tutto insieme
+    groups = f.reshape(-1, *f.shape[-2:]) if f.ndim == 3 else f.reshape(1, -1, ncols)
+    outs = []
+    for e, g in enumerate(groups):
+        g = np.ascontiguousarray(g, dtype=np.float32)
+        im = None
+        if imat is not None:
+            row = imat[e] if imat.ndim == 2 else imat
+            if np.all(np.isfinite(row)) and row.shape[-1] == ncols:
+                im = np.ascontiguousarray(row, dtype=np.float32)
+        o = np.empty((g.shape[0], ncols // bs * ts), dtype=np.uint8)
+        n = lib.ggml_quantize_chunk(int(qtype), g.ctypes.data, o.ctypes.data, 0, g.shape[0], ncols,
+                                    im.ctypes.data if im is not None else None)
+        assert n == o.nbytes, (n, o.nbytes)
+        outs.append(o)
+    return np.concatenate(outs, axis=0)
 
 
 def main():
-    src, dst, *rules = sys.argv[1:]
+    args = sys.argv[1:]
+    imats = {}
+    if args and args[0] == "--imatrix":
+        imats = load_imatrix(args[1])
+        args = args[2:]
+        print(f"imatrix: {len(imats)} tensori", flush=True)
+    src, dst, *rules = args
     rules = [(re.compile(r.rsplit("=", 1)[0]), TYPES[r.rsplit("=", 1)[1].lower()]) for r in rules]
     reader = gguf.GGUFReader(src)
     arch = reader.fields[gguf.Keys.General.ARCHITECTURE].contents()
@@ -109,7 +142,7 @@ def main():
         elif new == T.F16:
             out = f.astype(np.float16)
         elif new in GGML_TYPES:
-            out = ggml_quantize(f, new).reshape(*ne[:-1], -1)
+            out = ggml_quantize(f, new, imats.get(t.name)).reshape(*ne[:-1], -1)
         else:
             out = quantize(f, new)
         writer.write_tensor_data(out, tensor_endianess=reader.endianess)
