@@ -1,0 +1,67 @@
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index 078bfd9..137e3e3 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -16,6 +16,39 @@
+ #include <unordered_map>
+ #include <vector>
+ 
++#if defined(__SSE4_1__)
++#include <immintrin.h>
++#endif
++
++// yoga-ai: logits may live in write-combined (uncached) host memory, e.g. Vulkan pinned memory on
++// Intel iGPU (Mesa ANV has no HOST_VISIBLE|COHERENT|CACHED type). Scalar reads from WC memory are
++// very slow (~30 MB/s); streaming loads (movntdqa) read it at full speed. Copy the row first.
++static void copy_from_wc(float * dst, const float * src, size_t n) {
++#if defined(__SSE4_1__)
++    size_t i = 0;
++    // align src to 16 bytes with scalar copies
++    while (i < n && (reinterpret_cast<uintptr_t>(src + i) & 15) != 0) {
++        dst[i] = src[i];
++        i++;
++    }
++    for (; i + 16 <= n; i += 16) {
++        __m128i a = _mm_stream_load_si128((__m128i *) (src + i));
++        __m128i b = _mm_stream_load_si128((__m128i *) (src + i + 4));
++        __m128i c = _mm_stream_load_si128((__m128i *) (src + i + 8));
++        __m128i d = _mm_stream_load_si128((__m128i *) (src + i + 12));
++        _mm_storeu_si128((__m128i *) (dst + i),      a);
++        _mm_storeu_si128((__m128i *) (dst + i + 4),  b);
++        _mm_storeu_si128((__m128i *) (dst + i + 8),  c);
++        _mm_storeu_si128((__m128i *) (dst + i + 12), d);
++    }
++    for (; i < n; i++) {
++        dst[i] = src[i];
++    }
++#else
++    memcpy(dst, src, n * sizeof(float));
++#endif
++}
++
+ // the ring buffer works similarly to std::deque, but with a fixed capacity
+ // TODO: deduplicate with llama-impl.h
+ template<typename T>
+@@ -154,8 +187,11 @@ struct common_sampler {
+                 cur[i] = llama_token_data{sampled_ids[i], sampled_logits[i], 0.0f};
+             }
+         } else {
+-            const auto * logits = llama_get_logits_ith(ctx, idx);
+-            GGML_ASSERT(logits != nullptr);
++            const auto * logits_src = llama_get_logits_ith(ctx, idx);
++            GGML_ASSERT(logits_src != nullptr);
++            logits_copy.resize(n_vocab);
++            copy_from_wc(logits_copy.data(), logits_src, n_vocab);
++            const float * logits = logits_copy.data();
+             cur.resize(n_vocab);
+             for (llama_token token_id = 0; token_id < n_vocab; token_id++) {
+                 cur[token_id] = llama_token_data{token_id, logits[token_id], 0.0f};
+@@ -170,6 +206,8 @@ struct common_sampler {
+     }
+ 
+     mutable int64_t t_total_us = 0;
++
++    std::vector<float> logits_copy; // cached copy of the logits row (see copy_from_wc)
+ };
+ 
+ std::string common_params_sampling::print() const {

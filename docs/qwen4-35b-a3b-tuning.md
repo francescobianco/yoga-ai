@@ -36,6 +36,22 @@ Regola: **solo K-quant q4_K/q5_K** sui pesi letti in decode.
 Le varianti B/C sono riconvertite dalla UD-IQ4_XS (doppia quantizzazione): servono a misurare la velocità.
 La versione da usare va fatta dal sorgente Q8_0.
 
+## Agent reale: campionamento su CPU e prefill (variante C, server)
+Con i **tool** nella richiesta llama-server attiva la grammatica (lazy) e rinuncia al backend sampling:
+il decode crollava da 19,8 a **11,6 tok/s**. Causa: i logit (248k float) stanno nel buffer pinned `Vulkan_Host`,
+che su Mesa ANV è **write-combined** (non esiste un tipo HOST_VISIBLE|COHERENT|CACHED; ggml ripiega su
+VISIBLE|COHERENT). Il sampler li leggeva uno per uno: ~33 ms/token, qualunque catena di sampler
+(anche solo `temperature`).
+- `patches/0002`: copia la riga dei logit con letture streaming (`movntdqa`) prima di campionare.
+  Sampling su CPU: 4077 → 609 ms per 128 token. **Con tool: 11,6 → 18,7 tok/s** (MTP n=1).
+
+Prefill (llama-bench): pp8 57, pp32 39 (!), pp128 130, pp512 204 tok/s. Già a 32 token il router attiva
+~63% degli expert: si leggono ~12 GB, e i kernel matmul con n piccolo rendono poco
+(`m=260 k=8192` 1,29 ms contro 34 µs/colonna in mat-vec; expert MUL_MAT_ID ~25 GB/s).
+Il server spezza inoltre il prompt per i context checkpoint (inizio dell'ultimo messaggio utente e 4 token
+prima della fine): al primo turno 39 token = 3 passate (2,1 s). Nei turni successivi di un agent resta solo lo
+spezzone finale da 4 token. Prossimo passo: mat-vec a blocchi di 8 colonne per n ≤ ~32-64.
+
 ## Profilo per token, variante A (`GGML_VK_PERF_LOGGER`, ms)
 | ms | op | GB/s effettivi |
 |---|---|---|

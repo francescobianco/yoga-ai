@@ -38,7 +38,7 @@ cmake -S "$SRC" -B "$SRC/build" \
   -DGGML_VULKAN=ON \
   -DLLAMA_CURL=OFF \
   -DLLAMA_BUILD_TESTS=OFF
-cmake --build "$SRC/build" -j"$(nproc)" --target llama-server llama-cli llama-bench
+cmake --build "$SRC/build" -j"$(nproc)" --target llama-server llama-cli llama-bench llama-completion llama-quantize llama-perplexity
 
 mkdir -p "$ROOT/bin"
 for b in llama-server llama-cli llama-bench; do
