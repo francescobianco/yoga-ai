@@ -5,7 +5,8 @@ Serve per provare tipi con kernel più veloci su Arc Xe-LPG senza riquantizzare 
 (llama-quantize riquantizzerebbe anche gli expert IQ4_XS, perdendo qualità).
 
 Uso: scripts/retype.py in.gguf out.gguf 'regex=tipo' ['regex=tipo' ...]
-     tipi: f16, f32, bf16, q8_0, q5_0, q5_1, q4_0, q4_1
+     tipi: f16, f32, bf16, q8_0, q5_0, q5_1, q4_0, q4_1 (numpy) e q4_k, q5_k, q6_k, q2_k, q3_k
+     (via ggml_quantize_chunk di libggml-base, senza imatrix)
      es.  scripts/retype.py in.gguf out.gguf '^output\\.weight$=q8_0' 'hc_.*_up=f16'
 I file multi-parte (split) restano tali: split.no / split.count vengono copiati.
 """
@@ -22,7 +23,28 @@ from gguf.quants import dequantize, quantize  # noqa: E402
 
 T = gguf.GGMLQuantizationType
 TYPES = {"f16": T.F16, "f32": T.F32, "bf16": T.BF16, "q8_0": T.Q8_0, "q5_0": T.Q5_0,
-         "q5_1": T.Q5_1, "q4_0": T.Q4_0, "q4_1": T.Q4_1}
+         "q5_1": T.Q5_1, "q4_0": T.Q4_0, "q4_1": T.Q4_1,
+         "q2_k": T.Q2_K, "q3_k": T.Q3_K, "q4_k": T.Q4_K, "q5_k": T.Q5_K, "q6_k": T.Q6_K}
+GGML_TYPES = {T.Q2_K, T.Q3_K, T.Q4_K, T.Q5_K, T.Q6_K}  # quantizzati dalla libreria C
+
+
+def ggml_quantize(f, qtype):
+    """Quantizza f (righe x colonne, float32) con ggml_quantize_chunk; ritorna uint8 (righe, byte/riga)."""
+    import ctypes
+    lib = getattr(ggml_quantize, "lib", None)
+    if lib is None:
+        lib = ctypes.CDLL(str(ROOT / "vendor/llama.cpp/build/bin/libggml-base.so"))
+        lib.ggml_quantize_chunk.restype = ctypes.c_size_t
+        lib.ggml_quantize_chunk.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64,
+                                            ctypes.c_int64, ctypes.c_int64, ctypes.c_void_p]
+        ggml_quantize.lib = lib
+    f = np.ascontiguousarray(f.reshape(-1, f.shape[-1]), dtype=np.float32)
+    nrows, ncols = f.shape
+    bs, ts = gguf.GGML_QUANT_SIZES[qtype]
+    out = np.empty((nrows, ncols // bs * ts), dtype=np.uint8)
+    n = lib.ggml_quantize_chunk(int(qtype), f.ctypes.data, out.ctypes.data, 0, nrows, ncols, None)
+    assert n == out.nbytes, (n, out.nbytes)
+    return out
 
 
 def main():
@@ -43,7 +65,8 @@ def main():
     plan = []
     for t in reader.tensors:
         new = next((ty for rx, ty in rules if rx.search(t.name)), None)
-        if new == t.tensor_type:
+        # norme, bias e vettori restano F32: sono operandi di op elementwise, non di matmul
+        if new == t.tensor_type or len(t.shape) < 2 or "norm" in t.name:
             new = None
         plan.append((t, new))
 
@@ -85,6 +108,8 @@ def main():
             out = f
         elif new == T.F16:
             out = f.astype(np.float16)
+        elif new in GGML_TYPES:
+            out = ggml_quantize(f, new).reshape(*ne[:-1], -1)
         else:
             out = quantize(f, new)
         writer.write_tensor_data(out, tensor_endianess=reader.endianess)

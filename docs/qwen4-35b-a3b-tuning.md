@@ -23,6 +23,18 @@ hyper-connection a 4 rami (rank 256), vocabolario 248k.
 | A + `RM_KQ=4` | 12,55 | |
 | MTP n=1 (server, IQ4_XS base) | 12,5-12,9 | +16%, accettazione 78-87% |
 | MTP n=2 / n=3 | 10,3-11,5 / 9,1-11,4 | peggio: la verifica attiva più expert |
+| variante B: tutto il non-expert q8_0/q6_K → **q5_K** (anche testa e hc) | 16,6 | prova di velocità |
+| variante C: B + expert gate/up iq4_xs → **q4_K**, router f32 → f16 | **18,0** | server 17,2-17,4 |
+| **C + MTP n=1** (server) | **19,4-21,2** | accettazione 68-88% |
+| `GGML_VK_INTEL_MMVQ_LARGE_M=1024` (patch 0001) | +3% su A, -5% su B | lasciato spento |
+
+### La lezione: allineamento dei blocchi
+Su Xe-LPG (Mesa ANV) i tipi con blocchi allineati a 2 byte sono lenti in mat-vec: **q8_0 (34 B), q6_K (210 B),
+q4_0/iq4_xs/iq4_nl (18 B)**. q4_K (144 B) e q5_K (176 B) sono allineati a 4 e vanno da 1,5 a 2,5 volte più veloci
+a parità di forma (es. `hc_down_inject` m=260: q8_0 75 µs → q5_K 34 µs; testa: q6_K 12,6 ms → q5_K 4,6 ms).
+Regola: **solo K-quant q4_K/q5_K** sui pesi letti in decode.
+Le varianti B/C sono riconvertite dalla UD-IQ4_XS (doppia quantizzazione): servono a misurare la velocità.
+La versione da usare va fatta dal sorgente Q8_0.
 
 ## Profilo per token, variante A (`GGML_VK_PERF_LOGGER`, ms)
 | ms | op | GB/s effettivi |

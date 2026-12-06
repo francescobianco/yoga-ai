@@ -1,5 +1,5 @@
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index ea7aa1c..79215da 100644
+index ea7aa1c..dc26e68 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 @@ -3509,16 +3509,29 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
@@ -33,3 +33,14 @@ index ea7aa1c..79215da 100644
  
      const bool use_subgroups = device->subgroup_arithmetic;
      // The Imagination proprietary compiler rejects the subgroup-only dequant mul_mat_vec
+@@ -6672,7 +6685,9 @@ static vk_pipeline ggml_vk_get_dequantize_mul_mat_vec(ggml_backend_vk_context *
+ 
+     if (b_type == GGML_TYPE_Q8_1) {
+         if (ctx->device->vendor_id == VK_VENDOR_ID_INTEL) {
+-            dmmv_wg = DMMV_WG_SIZE_SUBGROUP;
++            // yoga-ai: with few rows, small workgroups leave the GPU idle; use large ones below this M
++            static const uint32_t large_m = getenv("GGML_VK_INTEL_MMVQ_LARGE_M") ? (uint32_t) atoi(getenv("GGML_VK_INTEL_MMVQ_LARGE_M")) : 0;
++            dmmv_wg = m < large_m ? DMMV_WG_SIZE_LARGE : DMMV_WG_SIZE_SUBGROUP;
+         }
+         return ctx->device->pipeline_dequant_mul_mat_vec_q8_1_f32[dmmv_wg][a_type][num_cols-1];
+     }
