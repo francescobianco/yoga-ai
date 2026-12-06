@@ -13,8 +13,8 @@ LMS="${LMS:-$HOME/.lmstudio/bin/lms}"
 
 lookup() {
   local name
-  while IFS='|' read -r name FILE URL; do
-    name="$(echo $name)"; FILE="$(echo $FILE)"; URL="$(echo $URL)"
+  while IFS='|' read -r name FILE URL XARGS; do
+    name="$(echo $name)"; FILE="$(echo $FILE)"; URL="$(echo $URL)"; XARGS="$(echo $XARGS)"
     [ "$name" = "$1" ] && break
   done < <(grep -v '^#' "$CONF")
   [ "$name" = "$1" ] || { echo "modello '$1' non trovato in models.conf" >&2; exit 1; }
@@ -51,7 +51,7 @@ case "${1:-list}" in
     exec "$ROOT/bin/llama-server" -m "$ROOT/models/$FILE" --alias "$NAME" \
       --host 127.0.0.1 --port "${PORT:-8080}" -c "$CTX" --jinja \
       -ngl 999 -fa on -ub 512 -np 1 -bs -ot per_layer_token_embd=CPU \
-      --load-mode mmap --lazy-mode on --cache-ram 2048 "$@" ;;
+      --load-mode mmap --lazy-mode on --cache-ram 2048 $XARGS "$@" ;;
   unload)
     "$LMS" unload --all ;;
   *) echo "uso: $0 list|pull|load|serve|unload"; exit 1 ;;
