@@ -32,6 +32,7 @@ auth.json
 
 # yoga-ai
 models/*.gguf
+models/variants/
 bin/
 vendor/llama.cpp/
 results/*.jsonl

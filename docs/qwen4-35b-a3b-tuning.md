@@ -1,0 +1,54 @@
+# Qwen4-35B-A3B su Arc Xe-LPG (155H): diario e roadmap verso 30 tok/s
+
+Modello: 35B parametri (3B attivi) + tabella n-gram da 20B ("engram", per_layer_token_embd) + strato MTP.
+Layout: 40 layer = 10 × (3 × Gated DeltaNet + 1 × sparse attention), MoE 256 expert (8 + 1 shared),
+hyper-connection a 4 rami (rank 256), vocabolario 248k.
+
+## Setup che funziona
+- GGUF Unsloth **UD-IQ4_XS**: file 1 (pesi, 20,5 GB) nell'heap Vulkan, file 2 (tabella n-gram IQ4_NL, 11,5 GB)
+  su SSD: `-ot per_layer_token_embd=CPU --load-mode mmap --lazy-mode on`.
+- ⚠️ Senza `--load-mode mmap` (il default `auto` con Vulkan non usa mmap) la tabella finisce in RAM anonima
+  (7-11 GB) e con WebStorm/Chrome aperti si va in OOM. Anche la prompt cache di default (8 GB) va limitata
+  (`--cache-ram`).
+- ⚠️ Lanciati dal terminale dell'IDE, i processi stanno nella scope systemd dell'IDE (`OOMPolicy=stop`):
+  un OOM fa chiudere anche WebStorm. Per questo `make serve` usa `systemd-run --user` (unit `yoga-llama`).
+- UD-Q4_K_S (22,7 GB) non sta nell'heap (~23 GB) insieme a KV e buffer.
+
+## Misure (2026-12-06, llama.cpp 8e821c7, tg32 con llama-bench)
+| configurazione | tok/s | note |
+|---|---|---|
+| UD-IQ4_XS, default | 10,85 | server: 10,7-11,0 |
+| + `GGML_VK_RM_KQ=4` (patch 0001) | 11,76 | +8%; altre combinazioni di righe/WG: rumore o peggio |
+| variante A: testa q6_K→q8_0, `hc_*_up` q6_K→f16 (`scripts/retype.py`) | 12,46 | +15%, il resto bit-identico |
+| A + `RM_KQ=4` | 12,55 | |
+| MTP n=1 (server, IQ4_XS base) | 12,5-12,9 | +16%, accettazione 78-87% |
+| MTP n=2 / n=3 | 10,3-11,5 / 9,1-11,4 | peggio: la verifica attiva più expert |
+
+## Profilo per token, variante A (`GGML_VK_PERF_LOGGER`, ms)
+| ms | op | GB/s effettivi |
+|---|---|---|
+| 9,0 | expert iq4_xs (gate+up) | ~ |
+| 8,3 | testa q8_0 248320×2048 | 64 |
+| 8,0 | `ssm_out`/`attn_output` q8_0 4096→2048 (×40) | 44 |
+| 7,6 | `attn_qkv_gate` q5_K 2048→12288 (×30) | 69 |
+| 6,3 | `hc_*_up` f16 256→8192 (×80) | 53 (q6_K era 13) |
+| 6,0 | `hc_*_down_inject` q8_0 8192→260 (×80) | 30: poche righe, GPU sottoutilizzata |
+| 4,3 | expert q4_K (down) | |
+| 3,5 | q8_0 2048→512 (×100: attn k/v, shared expert) | 32: latenza |
+| ~17 | centinaia di op piccole (norm, add, sigmoid, hc pre/post…) | costo per dispatch 5-10 µs |
+| **84** | **totale** (seriale) | |
+
+## Il tetto: byte per token
+Circa 2,6 GB/token con il layout UD-IQ4_XS: expert attivi ~0,55, shared expert q8_0 ~0,13,
+linear attention (qkv_gate q5_K + ssm_out q8_0) ~0,79, attention piena q8_0 ~0,30, hyper-connection ~0,35,
+testa ~0,53. Con 75-90 GB/s reali il tetto è **~30 tok/s**: i 30 tok/s richiedono anche meno byte, non solo kernel migliori.
+
+## Roadmap (ogni passo misurato: tok/s + qualità)
+1. **Layout di quant "yoga"** dal sorgente Q8_0 (in download): expert tutti q4_K (il tipo più veloce qui),
+   `ssm_out`/attention/shared expert a 4-5 bit, testa q4_K/q5 invece di q8_0, hc in f16 o q8_0 a seconda
+   del kernel. Obiettivo ~1,6 GB/token. Qualità: KL-divergence e perplexity contro il riferimento + eval agentico.
+2. **Kernel per forme sfavorevoli**: split-k per `hc_*_down_inject` (m=260, k=8192), mat-vec piccoli
+   (2048→512) uniti (gate+up dello shared expert, k+v).
+3. **Fusione delle op piccole** (~17 ms): hc pre/post + norm + add, sigmoid/softplus nel GDN.
+4. **MTP n=1** sopra a tutto (+16% misurato).
+5. Prefill: pp512 232 tok/s, da rivedere dopo il punto 1.
