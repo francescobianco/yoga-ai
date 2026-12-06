@@ -99,9 +99,12 @@ TASKS = [
 ]
 
 
+OPTS = {"max_tokens": 2048}  # sovrascritto da main() (--max-tokens, --reasoning-effort)
+
+
 def chat(base_url, model, messages, temperature):
     body = json.dumps({"model": model, "messages": messages, "tools": TOOLS,
-                       "temperature": temperature, "max_tokens": 2048}).encode()
+                       "temperature": temperature, **OPTS}).encode()
     req = urllib.request.Request(f"{base_url}/chat/completions", body,
                                  {"Content-Type": "application/json"})
     t0 = time.time()
@@ -144,7 +147,7 @@ def run_task(task, base_url, model, temperature, max_steps):
             stats["completion_tokens"] += resp.get("usage", {}).get("completion_tokens", 0)
             msg = resp["choices"][0]["message"]
             calls = msg.get("tool_calls") or []
-            messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
+            messages.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls", "reasoning_content")})
             if not calls:
                 stats["answer"] = msg.get("content") or ""
                 break
@@ -175,7 +178,14 @@ def main():
     ap.add_argument("--temperature", type=float, default=0.1)
     ap.add_argument("--max-steps", type=int, default=8)
     ap.add_argument("--only", help="lista di id separati da virgola")
+    ap.add_argument("--max-tokens", type=int, default=2048)
+    ap.add_argument("--reasoning-effort", help="es. off|low|high (Qwen4), passato anche al chat template")
+    ap.add_argument("--tag", help="suffisso per il nome del file risultati")
     a = ap.parse_args()
+    OPTS["max_tokens"] = a.max_tokens
+    if a.reasoning_effort:
+        OPTS["reasoning_effort"] = a.reasoning_effort
+        OPTS["chat_template_kwargs"] = {"reasoning_effort": a.reasoning_effort}
 
     tasks = [t for t in TASKS if not a.only or t[0] in a.only.split(",")]
     results = []
@@ -193,7 +203,7 @@ def main():
     summary = {"model": a.model, "date": time.strftime("%Y-%m-%d %H:%M"),
                "score": f"{passed}/{len(results)}", "avg_wall_s": round(sum(r["wall"] for r in results) / len(results), 1),
                "tok_per_s_e2e": round(tok / gen, 1) if gen else 0, "tasks": results}
-    out = ROOT / "results" / f"agent-{a.model}-{time.strftime('%Y%m%d-%H%M')}.json"
+    out = ROOT / "results" / f"agent-{a.model}{'-' + a.tag if a.tag else ''}-{time.strftime('%Y%m%d-%H%M')}.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(summary, indent=2, ensure_ascii=False))
     print(f"\nSCORE {summary['score']}  avg {summary['avg_wall_s']}s/task  ~{summary['tok_per_s_e2e']} tok/s  -> {out}")

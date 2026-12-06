@@ -41,3 +41,4 @@ pi/agent/sessions/
 pi/agent/auth.json
 results/server.log
 pi/agent/models-store.json
+results/*.log
