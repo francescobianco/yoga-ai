@@ -1,0 +1,15 @@
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 85eb49e..fced6ef 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -2061,7 +2061,9 @@ private:
+ 
+             const bool need_pre_sample_logits = task.params.sampling.n_probs > 0 && !task.params.post_sampling_probs;
+ 
+-            bool use_backend_sampling = task.params.sampling.backend_sampling;
++            // yoga-ai: when the server is started with -bs, a client cannot turn backend sampling off
++            // (the web UI sends backend_sampling=false; CPU sampling costs 1-3 tok/s here)
++            bool use_backend_sampling = task.params.sampling.backend_sampling || params_base.sampling.backend_sampling;
+ 
+             // TODO: getting pre sampling logits is not yet supported with backend sampling
+             use_backend_sampling &= !need_pre_sample_logits;
