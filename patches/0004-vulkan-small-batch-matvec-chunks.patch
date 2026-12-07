@@ -1,0 +1,127 @@
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -7997,12 +7997,14 @@
+     }
+ 
+     // Check for mmq first
+-    vk_pipeline dmmv = quantize_y ? ggml_vk_get_dequantize_mul_mat_vec(ctx, src0->type, GGML_TYPE_Q8_1, ne11, ne20, ne00) : nullptr;
++    // yoga-ai: above mul_mat_vec_max_cols columns, run in chunks of max cols (see ggml_vk_mmv_chunk_ok)
++    const uint32_t ncols_pipe = (uint32_t) std::min<uint64_t>(ne11, mul_mat_vec_max_cols);
++    vk_pipeline dmmv = quantize_y ? ggml_vk_get_dequantize_mul_mat_vec(ctx, src0->type, GGML_TYPE_Q8_1, ncols_pipe, ne20, ne00) : nullptr;
+     vk_pipeline to_q8_1 = nullptr;
+ 
+     if (dmmv == nullptr) {
+         // Fall back to f16 dequant mul mat
+-        dmmv = ggml_vk_get_dequantize_mul_mat_vec(ctx, src0->type, y_kernel_type, ne11, ne20, ne00);
++        dmmv = ggml_vk_get_dequantize_mul_mat_vec(ctx, src0->type, y_kernel_type, ncols_pipe, ne20, ne00);
+         quantize_y = false;
+     }
+ 
+@@ -8164,6 +8166,48 @@
+         }
+     }
+ 
++    if (batch_n && ne11 > mul_mat_vec_max_cols) {
++        // chunks of max cols: offset the B and D bindings by whole columns
++        const uint32_t nchunk = mul_mat_vec_max_cols;
++        const uint64_t y_col_bytes = quantize_y ? ne10 * ggml_type_size(GGML_TYPE_Q8_1) / ggml_blck_size(GGML_TYPE_Q8_1)
++                                                : ne10 * (f16_f32_kernel ? sizeof(float) : sizeof(ggml_fp16_t));
++        const uint64_t d_col_bytes = ne20 * sizeof(float);
++        const uint32_t n_full = (uint32_t) (ne11 / nchunk);
++        const uint32_t n_tail = (uint32_t) (ne11 % nchunk);
++        vk_pipeline dmmv_tail = nullptr;
++        if (n_tail > 0) {
++            dmmv_tail = ggml_vk_get_dequantize_mul_mat_vec(ctx, src0->type, quantize_y ? GGML_TYPE_Q8_1 : y_kernel_type, n_tail, ne20, ne00);
++            if (ggml_nbytes(src0) > ctx->device->properties.limits.maxStorageBufferRange) {
++                dmmv_tail = ggml_vk_get_64b_indexing_pipeline(ctx, dmmv_tail);
++            }
++            ggml_pipeline_request_descriptor_sets(ctx, dmmv_tail, 1);
++        }
++        if (n_full > 0) {
++            ggml_pipeline_request_descriptor_sets(ctx, dmmv, n_full);
++        }
++        const vk_mat_vec_push_constants pc = {
++            (uint32_t)ne00, (uint32_t)ne10, (uint32_t)ne10, (uint32_t)ne01,
++            stride_batch_x, stride_batch_y, stride_batch_d,
++            fusion_flags, 0,
++            (uint32_t)ne02, (uint32_t)ne12, (uint32_t)r2, (uint32_t)r3,
++        };
++        for (uint64_t c0 = 0; c0 < ne11; c0 += nchunk) {
++            const uint64_t nc = std::min<uint64_t>(nchunk, ne11 - c0);
++            vk_subbuffer y_sub = { d_Y.buffer, d_Y.offset + c0 * y_col_bytes, nc * y_col_bytes };
++            vk_subbuffer d_sub = { d_D.buffer, d_D.offset + c0 * d_col_bytes, nc * d_col_bytes };
++            ggml_vk_dispatch_pipeline(ctx, subctx, nc == nchunk ? dmmv : dmmv_tail,
++                                      { d_X, y_sub, d_sub, d_sub, d_sub },
++                                      pc, { groups_x, 1, groups_z });
++        }
++        if (x_non_contig) {
++            ctx->prealloc_x_need_sync = true;
++        }
++        if (y_non_contig || quantize_y) {
++            ctx->prealloc_y_need_sync = true;
++        }
++        return;
++    }
++
+     ggml_pipeline_request_descriptor_sets(ctx, dmmv, CEIL_DIV(ne12 * ne13, ctx->device->properties.limits.maxComputeWorkGroupCount[1]));
+ 
+     uint32_t base_work_group_y = 0;
+@@ -8196,6 +8240,38 @@
+     }
+ }
+ 
++// yoga-ai: small batches (8 < n <= GGML_VK_MMV_CHUNK_MAX) as mat-vec in chunks of 8 columns.
++// The matmul shaders waste most of the work at small n on Intel Xe-LPG.
++static bool ggml_vk_mmv_chunk_ok(const ggml_backend_vk_context * ctx, const ggml_tensor * dst) {
++    static const int64_t max_n = getenv("GGML_VK_MMV_CHUNK_MAX") ? atoll(getenv("GGML_VK_MMV_CHUNK_MAX")) : 64;
++    const ggml_tensor * src0 = dst->src[0];
++    const ggml_tensor * src1 = dst->src[1];
++    if (dst->ne[1] <= (int64_t) mul_mat_vec_max_cols || dst->ne[1] > max_n) {
++        return false;
++    }
++    if (ctx->num_additional_fused_ops != 0 || dst->src[2] != nullptr) {
++        return false;
++    }
++    if (!(ggml_is_quantized(src0->type) || src0->type == GGML_TYPE_F16) || src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) {
++        return false;
++    }
++    if (src0->ne[2] * src0->ne[3] != 1 || src1->ne[2] * src1->ne[3] != 1) {
++        return false;
++    }
++    if (!ggml_vk_dim01_contiguous(src0) || !ggml_is_contiguous(src1) || !ggml_is_contiguous(dst)) {
++        return false;
++    }
++    if (get_misalign_bytes(ctx, src1) != 0 || get_misalign_bytes(ctx, dst) != 0) {
++        return false;
++    }
++    const uint64_t align = ctx->device->properties.limits.minStorageBufferOffsetAlignment;
++    const uint64_t ne10 = src1->ne[0];
++    const uint64_t y_f32 = mul_mat_vec_max_cols * ne10 * sizeof(float);
++    const uint64_t y_q8  = mul_mat_vec_max_cols * ne10 * ggml_type_size(GGML_TYPE_Q8_1) / ggml_blck_size(GGML_TYPE_Q8_1);
++    const uint64_t d_b   = mul_mat_vec_max_cols * dst->ne[0] * sizeof(float);
++    return ne10 % 128 == 0 && y_f32 % align == 0 && y_q8 % align == 0 && d_b % align == 0;
++}
++
+ static void ggml_vk_mul_mat_vec_p021_f16_f32(ggml_backend_vk_context * ctx, vk_context& subctx, const struct ggml_cgraph * cgraph, int node_idx) {
+     ggml_tensor * dst = cgraph->nodes[node_idx];
+     const ggml_tensor * src0 = dst->src[0];
+@@ -8710,6 +8786,8 @@
+                (src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16 || src0->type == GGML_TYPE_BF16 || src0->type == GGML_TYPE_F8_E4M3 || ggml_is_quantized(src0->type))) {
+         ggml_vk_mul_mat_vec_q_f16(ctx, subctx, cgraph, node_idx);
+         folded = ggml_vk_mat_vec_folds_weight_scale(dst->src[2]);
++    } else if (ggml_vk_mmv_chunk_ok(ctx, dst)) {
++        ggml_vk_mul_mat_vec_q_f16(ctx, subctx, cgraph, node_idx);
+     } else {
+         ggml_vk_mul_mat_q_f16(ctx, subctx, src0, src1, dst, false);
+     }
+@@ -9324,7 +9402,9 @@
+ static bool ggml_vk_use_mul_mat_vec_id(const ggml_tensor * dst) {
+     const ggml_tensor * src0 = dst->src[0];
+     const ggml_tensor * ids = dst->src[2];
+-    return ids->ne[1] <= 8 && (src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16 || src0->type == GGML_TYPE_F8_E4M3 || ggml_is_quantized(src0->type));
++    // yoga-ai: token threshold for the per-token mat-vec path (upstream 8; 64 measured best on Xe-LPG)
++    static const int64_t max_tok = getenv("GGML_VK_MMV_ID_MAX_TOKENS") ? atoll(getenv("GGML_VK_MMV_ID_MAX_TOKENS")) : 64;
++    return ids->ne[1] <= max_tok && (src0->type == GGML_TYPE_F32 || src0->type == GGML_TYPE_F16 || src0->type == GGML_TYPE_F8_E4M3 || ggml_is_quantized(src0->type));
+ }
+ 
+ bool ggml_vk_use_mul_mat_vec_id(const struct ggml_cgraph * cgraph, int node_idx) {

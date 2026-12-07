@@ -51,7 +51,7 @@ case "${1:-list}" in
     exec "$ROOT/bin/llama-server" -m "$ROOT/models/$FILE" --alias "$NAME" \
       --host 127.0.0.1 --port "${PORT:-8080}" -c "$CTX" --jinja \
       -ngl 999 -fa on -ub 512 -np 1 -bs -ot per_layer_token_embd=CPU \
-      --load-mode mmap --lazy-mode on --cache-ram 2048 $XARGS "$@" ;;
+      --load-mode mmap --lazy-mode on --cache-ram 2048 --metrics $XARGS "$@" ;;
   unload)
     "$LMS" unload --all ;;
   *) echo "uso: $0 list|pull|load|serve|unload"; exit 1 ;;

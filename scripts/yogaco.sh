@@ -7,6 +7,8 @@
 # - Se il server locale non risponde, lo avvia con `make serve` (unit systemd
 #   isolata yoga-llama: un OOM uccide solo il server, non la sessione).
 # - Se sta girando un altro modello, non lo tocca: si ferma e lo dice.
+# - Carica la mod mods/yogaco-hud (solo qui): riga sopra il prompt con modello,
+#   tok/s del server e contesto.
 # - Claude Code usa una cartella di configurazione separata (~/.claude-yoga):
 #   login, impostazioni, cronologia e memoria della tua installazione normale
 #   restano intatti. Nessun traffico verso Anthropic (telemetria spenta).
@@ -79,4 +81,5 @@ if "defaultMode" not in perm:
     json.dump(d, open(p, "w"), indent=2)
 PY
 
-exec claude "$@"
+export YOGACO=1   # la mod yogaco-hud disegna solo con questo marcatore
+exec claude --plugin-dir "$ROOT/mods/yogaco-hud" "$@"
