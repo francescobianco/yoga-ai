@@ -80,6 +80,19 @@ spostati di colonne intere) e MUL_MAT_ID per-token fino a 64 token (upstream 8).
 `patches/0003`: con `-bs` il server ignora `backend_sampling:false` del client (la web UI lo manda), tranne
 quando la catena non può girare sul backend (grammatica dei tool, reasoning budget). Web UI: 16-18 → 18,9 tok/s.
 
+## Fusione delle op piccole (patch 0005, 2026-12-07)
+Profilo yoga: 61 ms per token col perf logger, ~42 nelle matmul e ~15 in centinaia di op piccole.
+- `HC_POST_SIG`: SIGMOID → SCALE(2) → DSV4_HC_POST in un dispatch. La fusione upstream `HC_POST_GATE`
+  (SCALE → SIGMOID → SCALE → HC_POST) non scatta con `hc_*_down_inject` unito: la scala 1/hc sta prima dello split.
+- `MUL_MAT_SCALE`: mat-vec + SCALE (flag `MAT_VEC_FUSION_FLAGS_OUT_SCALE`, `out_scale` nei push constant).
+- 240 dispatch per token in meno; output greedy identico con e senza (`GGML_VK_NO_YOGA_FUSION=1` le spegne).
+- Debug: `GGML_VK_DUMP_GRAPH=N` stampa i nodi dell'N-esimo grafo di decode (ordine reale, dopo il riordino).
+
+**Lezione:** col perf logger 61,2 → 59,3 ms, ma in llama-bench il guadagno è ~1-2%, nel rumore. Il logger
+serializza ogni op e gonfia il costo delle op piccole: in esecuzione normale i dispatch da 5-8 µs si
+sovrappongono in parte. I "15 ms" di op piccole valgono realmente molto meno: la fusione non porta ai 30 tok/s.
+Misure fatte a batteria (profilo balanced): ~16,5 tok/s contro 17,3-18,0 alla corrente.
+
 ## Profilo per token, variante A (`GGML_VK_PERF_LOGGER`, ms)
 | ms | op | GB/s effettivi |
 |---|---|---|
