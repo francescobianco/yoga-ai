@@ -10,6 +10,7 @@
 MODEL ?= lfm25-24b-a2b
 CTX   ?= 32768
 PORT  ?= 8080
+NP    ?= 1
 DIR   ?= $(CURDIR)
 LOG   := $(CURDIR)/results/server.log
 
@@ -25,7 +26,7 @@ serve:
 	  echo "avvio llama-server ($(MODEL), ctx $(CTX)) -> $(LOG)"; \
 	  mkdir -p results; \
 	  systemd-run --user --unit=yoga-llama --collect -q -p OOMPolicy=continue \
-	    -p StandardOutput=truncate:$(LOG) -p StandardError=inherit -E PORT=$(PORT) \
+	    -p StandardOutput=truncate:$(LOG) -p StandardError=inherit -E PORT=$(PORT) -E NP=$(NP) \
 	    $(CURDIR)/scripts/model.sh serve $(MODEL) $(CTX); \
 	  timeout 180 sh -c 'until curl -sf http://127.0.0.1:$(PORT)/health >/dev/null; do sleep 1; done' \
 	    || { echo "server non partito, vedi $(LOG)"; exit 1; }; \

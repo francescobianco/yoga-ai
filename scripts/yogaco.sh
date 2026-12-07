@@ -20,6 +20,7 @@ CTX="${CTX:-65536}"          # il prompt di sistema + tool di Claude Code supera
 PORT="${PORT:-8080}"
 URL="http://127.0.0.1:$PORT"
 
+running_slots() { curl -sf "$URL/props" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("total_slots",1))' 2>/dev/null; }
 running_model() { curl -sf "$URL/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])' 2>/dev/null; }
 
 if curl -sf "$URL/health" >/dev/null 2>&1; then
@@ -29,12 +30,17 @@ if curl -sf "$URL/health" >/dev/null 2>&1; then
     echo "        usa MODEL=$cur yogaco, oppure 'make -C $ROOT stop' e riprova." >&2
     exit 1
   fi
+  if [ "$(running_slots || echo 1)" -lt 2 ]; then
+    echo "yogaco: il server gira con una sola slot: le richieste secondarie di Claude Code" >&2
+    echo "        cancellerebbero la cache a ogni turno. Riavvialo: 'make -C $ROOT stop' e rilancia yogaco." >&2
+    exit 1
+  fi
 else
   if systemctl --user is-active -q yoga-llama 2>/dev/null; then
     echo "yogaco: il server yoga-llama si sta già avviando, attendo..." >&2
   else
     echo "yogaco: avvio $MODEL (ctx $CTX) sulla porta $PORT..." >&2
-    make -s -C "$ROOT" serve MODEL="$MODEL" CTX="$CTX" PORT="$PORT"
+    make -s -C "$ROOT" serve MODEL="$MODEL" CTX="$CTX" PORT="$PORT" NP=2
   fi
   for _ in $(seq 1 600); do
     curl -sf "$URL/health" >/dev/null 2>&1 && break

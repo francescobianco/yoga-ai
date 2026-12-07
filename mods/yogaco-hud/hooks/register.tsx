@@ -98,12 +98,12 @@ async function closeRequest($: E) {
   const dGenSec = (m.tokens_predicted_seconds_total ?? 0) - (p.tokens_predicted_seconds_total ?? 0)
   const dDraft = (m.spec_decode_num_draft_tokens_total ?? 0) - (p.spec_decode_num_draft_tokens_total ?? 0)
   const dAcc = (m.spec_decode_num_accepted_tokens_total ?? 0) - (p.spec_decode_num_accepted_tokens_total ?? 0)
-  await update($, hud, h => ({
-    ...h,
-    lastPrefill: dPromptTok > 0 && dPromptSec > 0 ? dPromptTok / dPromptSec : h.lastPrefill,
-    lastPromptTokens: dPromptTok > 0 ? dPromptTok : h.lastPromptTokens,
-    lastDecode: dGenTok > 1 && dGenSec > 0 ? dGenTok / dGenSec : h.lastDecode,
-    lastMtp: dDraft > 0 ? dAcc / dDraft : h.lastMtp,
+  await update($, hud, st => ({
+    ...st,
+    lastPrefill: dPromptTok > 0 && dPromptSec > 0 ? dPromptTok / dPromptSec : st.lastPrefill,
+    lastPromptTokens: dPromptTok > 0 ? dPromptTok : st.lastPromptTokens,
+    lastDecode: dGenTok > 1 && dGenSec > 0 ? dGenTok / dGenSec : st.lastDecode,
+    lastMtp: dDraft > 0 ? dAcc / dDraft : st.lastMtp,
   }))
 }
 
@@ -113,7 +113,7 @@ async function poll($: E) {
   try {
     const slots = await getJson<Slot[]>($, '/slots')
     if (!slots || slots.length === 0) {
-      await update($, hud, (h): YogacoHud => (h.phase === 'offline' ? h : { ...h, phase: 'offline', liveDecode: null }))
+      await update($, hud, (st): YogacoHud => (st.phase === 'offline' ? st : { ...st, phase: 'offline', liveDecode: null }))
       wasProcessing = false
       return
     }
@@ -130,12 +130,12 @@ async function poll($: E) {
     lastAt = now
     const phase: YogacoHud['phase'] = !processing ? 'idle' : decoded === 0 ? 'prefill' : 'decode'
     const tokens = (s.n_prompt_tokens ?? 0) + (processing ? decoded : 0)
-    await update($, hud, h => ({
-      ...h,
+    await update($, hud, st => ({
+      ...st,
       phase,
-      liveDecode: phase === 'decode' ? (live ?? h.liveDecode) : null,
-      serverTokens: tokens > 0 ? tokens : h.serverTokens,
-      serverCtx: s.n_ctx ?? h.serverCtx,
+      liveDecode: phase === 'decode' ? (live ?? st.liveDecode) : null,
+      serverTokens: tokens > 0 ? tokens : st.serverTokens,
+      serverCtx: s.n_ctx ?? st.serverCtx,
     }))
     if (wasProcessing && !processing) await closeRequest($)
     wasProcessing = processing
@@ -152,7 +152,7 @@ export const register: Register = on => {
     }
     url = ((await $.env.get('ANTHROPIC_BASE_URL')) ?? url).replace(/\/+$/, '')
     const model = (await $.env.get('ANTHROPIC_MODEL')) ?? 'modello locale'
-    await update($, hud, h => ({ ...h, active: true, model }))
+    await update($, hud, st => ({ ...st, active: true, model }))
     prevMetrics = await getMetrics($)
     $.clock.every(1000, () => {
       void poll($)
@@ -161,8 +161,8 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const h = await read($, hud)
-    if (!h.active) {
+    const st = await read($, hud)
+    if (!st.active) {
       return next(e)
     }
     const { Box, Text } = $.ui.resolve(e)
@@ -170,35 +170,35 @@ export const register: Register = on => {
     // contesto: quello che Claude Code ha mandato all'ultima risposta, contro la
     // finestra vera del server (CLAUDE_CODE_MAX_CONTEXT_TOKENS impostato da yogaco)
     const { context } = await $.session.usage()
-    const window = h.serverCtx ?? context.window
-    const used = context.tokens ?? h.serverTokens
+    const window = st.serverCtx ?? context.window
+    const used = context.tokens ?? st.serverTokens
     const percent = used !== null && used !== undefined && window ? Math.round((used / window) * 100) : null
     const ctxColor = percent === null ? 'subtle' : percent >= 85 ? 'error' : percent >= 65 ? 'warning' : 'success'
 
     let state: string
     let stateColor = 'subtle'
-    if (h.phase === 'offline') {
+    if (st.phase === 'offline') {
       state = 'server spento'
       stateColor = 'error'
-    } else if (h.phase === 'prefill') {
+    } else if (st.phase === 'prefill') {
       state = '⏵ prefill…'
       stateColor = 'warning'
-    } else if (h.phase === 'decode') {
-      state = `✎ ${fmtRate(h.liveDecode)} tok/s`
+    } else if (st.phase === 'decode') {
+      state = `✎ ${fmtRate(st.liveDecode)} tok/s`
       stateColor = 'claude'
     } else {
       state = 'pronto'
     }
 
     const last: string[] = []
-    if (h.lastDecode !== null) last.push(`decode ${fmtRate(h.lastDecode)} tok/s`)
-    if (h.lastPrefill !== null) last.push(`prefill ${fmtRate(h.lastPrefill)} tok/s` + (h.lastPromptTokens ? ` (${fmtK(h.lastPromptTokens)})` : ''))
-    if (h.lastMtp !== null) last.push(`MTP ${Math.round(h.lastMtp * 100)}%`)
+    if (st.lastDecode !== null) last.push(`decode ${fmtRate(st.lastDecode)} tok/s`)
+    if (st.lastPrefill !== null) last.push(`prefill ${fmtRate(st.lastPrefill)} tok/s` + (st.lastPromptTokens ? ` (${fmtK(st.lastPromptTokens)})` : ''))
+    if (st.lastMtp !== null) last.push(`MTP ${Math.round(st.lastMtp * 100)}%`)
 
     return (
       <Box>
         <Text color="claude" weight="bold">yogaco</Text>
-        <Text dimColor> · {h.model} · </Text>
+        <Text dimColor> · {st.model} · </Text>
         <Text color={stateColor}>{state}</Text>
         {last.length > 0 ? <Text dimColor> │ ultima: {last.join(' · ')}</Text> : null}
         <Text dimColor> │ contesto </Text>
