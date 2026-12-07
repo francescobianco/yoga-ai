@@ -11,8 +11,24 @@
       },
       "models": [
         {
+          "id": "qwen4-35b-a3b-yoga",
+          "name": "Qwen4-35B-A3B yoga (Q8_0+imatrix, K-quant) + MTP (Arc iGPU, ~19-21 tok/s)",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "contextWindow": 32768,
+          "maxTokens": 8192
+        },
+        {
           "id": "qwen4-35b-a3b-c",
-          "name": "Qwen4-35B-A3B yoga-C K-quant + MTP (Arc iGPU, ~19-21 tok/s)",
+          "name": "Qwen4-35B-A3B yoga (Q8_0+imatrix, K-quant) + MTP (Arc iGPU, ~19-21 tok/s)",
           "reasoning": true,
           "input": [
             "text"

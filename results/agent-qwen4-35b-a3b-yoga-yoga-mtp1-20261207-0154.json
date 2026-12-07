@@ -1,0 +1,119 @@
+{
+  "model": "qwen4-35b-a3b-yoga",
+  "date": "2026-12-07 01:54",
+  "score": "10/10",
+  "avg_wall_s": 21.9,
+  "tok_per_s_e2e": 12.4,
+  "tasks": [
+    {
+      "id": "arith_no_tool",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 56,
+      "gen_time": 8.57060432434082,
+      "answer": "391",
+      "passed": true,
+      "wall": 8.6
+    },
+    {
+      "id": "cpu_model",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 111,
+      "gen_time": 9.453553438186646,
+      "answer": "Questo computer ha una CPU **Intel(R) Core(TM) Ultra 7 155H**.",
+      "passed": true,
+      "wall": 9.5
+    },
+    {
+      "id": "count_txt",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 134,
+      "gen_time": 12.770841598510742,
+      "answer": "Nella cartella `docs` ci sono **5 file .txt**: `a.txt`, `b.txt`, `c.txt`, `d.txt` ed `e.txt` (esclusi `big.log` e `note.md`).",
+      "passed": true,
+      "wall": 12.8
+    },
+    {
+      "id": "largest_file",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 130,
+      "gen_time": 11.889265060424805,
+      "answer": "Il file più grande nella cartella `docs` è **big.log**, con 5000 byte (5 KB).",
+      "passed": true,
+      "wall": 11.9
+    },
+    {
+      "id": "csv_sum",
+      "steps": 6,
+      "tool_calls": 5,
+      "bad_calls": 0,
+      "completion_tokens": 1074,
+      "gen_time": 79.68229079246521,
+      "answer": "Il totale della colonna `amount` per la regione **nord** è **220.5** (120.5 + 100). Nota: con il locale italiano di sistema awk interpretava male i decimali (120.5 → 120), ma forzando `LC_ALL=C` e verificando con Python il risultato corretto è confermato: 220.5.",
+      "passed": true,
+      "wall": 79.8
+    },
+    {
+      "id": "read_config",
+      "steps": 2,
+      "tool_calls": 1,
+      "bad_calls": 0,
+      "completion_tokens": 86,
+      "gen_time": 8.35497760772705,
+      "answer": "Il server in `config.ini` è configurato sulla porta **8123** (host `0.0.0.0`, debug attivo).",
+      "passed": true,
+      "wall": 8.4
+    },
+    {
+      "id": "fix_bug",
+      "steps": 5,
+      "tool_calls": 4,
+      "bad_calls": 0,
+      "completion_tokens": 502,
+      "gen_time": 36.77086663246155,
+      "answer": "Il bug era nella funzione `media`: restituiva `sum(xs) / len(xs) + 1` invece della media corretta, quindi l'assert su `media([2, 4, 6]) == 4` falliva (otteneva 5.0). Ho rimosso il `+ 1` superfluo e ora lo script stampa **OK** con exit code 0.",
+      "passed": true,
+      "wall": 37.0
+    },
+    {
+      "id": "write_script",
+      "steps": 3,
+      "tool_calls": 2,
+      "bad_calls": 0,
+      "completion_tokens": 115,
+      "gen_time": 10.95371150970459,
+      "answer": "Ho creato lo script `hello.py` che stampa esattamente `ciao mondo` e l'esecuzione ha prodotto in output: **ciao mondo**.",
+      "passed": true,
+      "wall": 11.0
+    },
+    {
+      "id": "edit_config",
+      "steps": 3,
+      "tool_calls": 2,
+      "bad_calls": 0,
+      "completion_tokens": 198,
+      "gen_time": 17.791035890579224,
+      "answer": "Ho impostato `debug = false` in config.ini: il diff mostra che è cambiata solo la riga 4, mentre host, port e la sezione `[server]` restano identici.",
+      "passed": true,
+      "wall": 17.8
+    },
+    {
+      "id": "ram_total",
+      "steps": 3,
+      "tool_calls": 2,
+      "bad_calls": 0,
+      "completion_tokens": 292,
+      "gen_time": 21.759769916534424,
+      "answer": "Questo PC ha **circa 31 GB di RAM** (MemTotal = 32.454.136 kB ≈ 30,95 GiB, che `free -g` mostra troncato a 30).",
+      "passed": true,
+      "wall": 21.8
+    }
+  ]
+}

@@ -26,6 +26,7 @@ hyper-connection a 4 rami (rank 256), vocabolario 248k.
 | variante B: tutto il non-expert q8_0/q6_K → **q5_K** (anche testa e hc) | 16,6 | prova di velocità |
 | variante C: B + expert gate/up iq4_xs → **q4_K**, router f32 → f16 | **18,0** | server 17,2-17,4 |
 | **C + MTP n=1** (server) | **19,4-21,2** | accettazione 68-88% |
+| **yoga** (da Q8_0 + imatrix, stessi tipi di C) | **17,3-18,0** | uguale a C (stessi byte); server + MTP 19,3-19,4 senza tool, 16,3 con tool |
 | `GGML_VK_INTEL_MMVQ_LARGE_M=1024` (patch 0001) | +3% su A, -5% su B | lasciato spento |
 
 ### La lezione: allineamento dei blocchi
@@ -35,6 +36,21 @@ a parità di forma (es. `hc_down_inject` m=260: q8_0 75 µs → q5_K 34 µs; tes
 Regola: **solo K-quant q4_K/q5_K** sui pesi letti in decode.
 Le varianti B/C sono riconvertite dalla UD-IQ4_XS (doppia quantizzazione): servono a misurare la velocità.
 La versione da usare va fatta dal sorgente Q8_0.
+
+### Variante yoga (2026-12-07): `models/Qwen4-35B-A3B-yoga-*`
+Dal sorgente Q8_0 con `scripts/retype.py --imatrix imatrix_unsloth.gguf` (imatrix per expert):
+expert gate/up/down **q4_k**, router e indexer q/k **f16**, testa e tutto il resto (attention, shared expert,
+hc, ssm_out, nextn, ple) **q5_k**; `token_embd` resta q8_0; la tabella n-gram (file 2) è un link al file 2
+della UD-IQ4_XS. Generazione: ~1 h su un core.
+
+| | UD-IQ4_XS | C | **yoga** |
+|---|---|---|---|
+| decode tg32 | 10,85 | 17,1-18,0 | **17,3-18,0** |
+| perplexity wikitext-2 (16×2048) | 6,5596 | 6,6526 | **6,6393** (±0,135) |
+| eval agentico (MTP n=1) | | 9/10, 23,2 s/compito | **10/10, 21,9 s/compito** |
+
+La doppia quantizzazione di C pesava poco (−0,2% di PPL rispetto a C, dentro il rumore): il +1,2% rispetto alla UD
+viene dalla scelta dei tipi (la UD tiene attention/shared expert a 6-8 bit). È il prezzo dei +65% di velocità.
 
 ## Agent reale: campionamento su CPU e prefill (variante C, server)
 Con i **tool** nella richiesta llama-server attiva la grammatica (lazy) e rinuncia al backend sampling:
@@ -50,7 +66,19 @@ Prefill (llama-bench): pp8 57, pp32 39 (!), pp128 130, pp512 204 tok/s. Già a 3
 (`m=260 k=8192` 1,29 ms contro 34 µs/colonna in mat-vec; expert MUL_MAT_ID ~25 GB/s).
 Il server spezza inoltre il prompt per i context checkpoint (inizio dell'ultimo messaggio utente e 4 token
 prima della fine): al primo turno 39 token = 3 passate (2,1 s). Nei turni successivi di un agent resta solo lo
-spezzone finale da 4 token. Prossimo passo: mat-vec a blocchi di 8 colonne per n ≤ ~32-64.
+spezzone finale da 4 token.
+
+**`patches/0004`**: MUL_MAT con 8 < n ≤ 64 eseguita come mat-vec a blocchi di 8 colonne (binding di B e D
+spostati di colonne intere) e MUL_MAT_ID per-token fino a 64 token (upstream 8). Soglie: `GGML_VK_MMV_CHUNK_MAX`,
+`GGML_VK_MMV_ID_MAX_TOKENS` (default 64, il migliore misurato). test-backend-ops MUL_MAT/MUL_MAT_ID: tutti passati.
+
+| llama-bench, yoga | pp16 | pp32 | pp48 | pp64 | pp128 | pp512 |
+|---|---|---|---|---|---|---|
+| prima | 23 | 38 | 66 | 83 | 125 | 203 |
+| patch 0004 | **69-73** | **82-84** | **87-89** | **91** | 127 | 206 |
+
+`patches/0003`: con `-bs` il server ignora `backend_sampling:false` del client (la web UI lo manda), tranne
+quando la catena non può girare sul backend (grammatica dei tool, reasoning budget). Web UI: 16-18 → 18,9 tok/s.
 
 ## Profilo per token, variante A (`GGML_VK_PERF_LOGGER`, ms)
 | ms | op | GB/s effettivi |
@@ -72,7 +100,7 @@ linear attention (qkv_gate q5_K + ssm_out q8_0) ~0,79, attention piena q8_0 ~0,3
 testa ~0,53. Con 75-90 GB/s reali il tetto è **~30 tok/s**: i 30 tok/s richiedono anche meno byte, non solo kernel migliori.
 
 ## Roadmap (ogni passo misurato: tok/s + qualità)
-1. **Layout di quant "yoga"** dal sorgente Q8_0 (in download): expert tutti q4_K (il tipo più veloce qui),
+1. ~~**Layout di quant "yoga"**~~ fatto (vedi sopra), stessi tipi di C. Da provare: meno byte, dal sorgente Q8_0: expert tutti q4_K (il tipo più veloce qui),
    `ssm_out`/attention/shared expert a 4-5 bit, testa q4_K/q5 invece di q8_0, hc in f16 o q8_0 a seconda
    del kernel. Obiettivo ~1,6 GB/token. Qualità: KL-divergence e perplexity contro il riferimento + eval agentico.
 2. **Kernel per forme sfavorevoli**: split-k per `hc_*_down_inject` (m=260, k=8192), mat-vec piccoli

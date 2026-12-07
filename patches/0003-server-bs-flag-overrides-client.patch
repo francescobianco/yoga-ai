@@ -1,15 +1,46 @@
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index 137e3e3..b1dba63 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -641,6 +641,10 @@ void common_perf_print(const struct llama_context * ctx, const struct common_sam
+     }
+ }
+ 
++bool common_sampler_backend_compatible(const struct common_sampler * gsmpl) {
++    return gsmpl && !gsmpl->grmr && !gsmpl->rbudget;
++}
++
+ struct llama_sampler * common_sampler_get(const struct common_sampler * gsmpl) {
+     if (!gsmpl) {
+         return nullptr;
+diff --git a/common/sampling.h b/common/sampling.h
+index f19bd27..91ceff3 100644
+--- a/common/sampling.h
++++ b/common/sampling.h
+@@ -55,6 +55,9 @@ void common_perf_print(const struct llama_context * ctx, const struct common_sam
+ // get the underlying llama_sampler_chain
+ struct llama_sampler * common_sampler_get(const struct common_sampler * gsmpl);
+ 
++// yoga-ai: false when the chain has a grammar or a reasoning budget (not supported by backend sampling)
++bool common_sampler_backend_compatible(const struct common_sampler * gsmpl);
++
+ // extended sampling implementation:
+ //
+ // - set logits
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 85eb49e..fced6ef 100644
+index 85eb49e..3cc7296 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -2061,7 +2061,9 @@ private:
+@@ -2061,7 +2061,11 @@ private:
  
              const bool need_pre_sample_logits = task.params.sampling.n_probs > 0 && !task.params.post_sampling_probs;
  
 -            bool use_backend_sampling = task.params.sampling.backend_sampling;
 +            // yoga-ai: when the server is started with -bs, a client cannot turn backend sampling off
-+            // (the web UI sends backend_sampling=false; CPU sampling costs 1-3 tok/s here)
-+            bool use_backend_sampling = task.params.sampling.backend_sampling || params_base.sampling.backend_sampling;
++            // (the web UI sends backend_sampling=false; CPU sampling costs 1-3 tok/s here),
++            // except where the chain can't run on the backend (grammar for tools, reasoning budget)
++            bool use_backend_sampling = (task.params.sampling.backend_sampling || params_base.sampling.backend_sampling) &&
++                common_sampler_backend_compatible(slot.smpl.get());
  
              // TODO: getting pre sampling logits is not yet supported with backend sampling
              use_backend_sampling &= !need_pre_sample_logits;

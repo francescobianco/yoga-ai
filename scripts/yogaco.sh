@@ -15,7 +15,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-MODEL="${MODEL:-qwen4-35b-a3b-c}"
+MODEL="${MODEL:-qwen4-35b-a3b-yoga}"
 CTX="${CTX:-65536}"          # il prompt di sistema + tool di Claude Code supera i 20k token
 PORT="${PORT:-8080}"
 URL="http://127.0.0.1:$PORT"
