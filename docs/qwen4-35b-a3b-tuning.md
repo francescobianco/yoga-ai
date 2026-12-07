@@ -93,6 +93,36 @@ serializza ogni op e gonfia il costo delle op piccole: in esecuzione normale i d
 sovrappongono in parte. I "15 ms" di op piccole valgono realmente molto meno: la fusione non porta ai 30 tok/s.
 Misure fatte a batteria (profilo balanced): ~16,5 tok/s contro 17,3-18,0 alla corrente.
 
+## Flash attention per il prefill (patch 0006, 2026-12-07)
+
+Sull'Arc del 155H non ci sono matrix core: la FA gira sul percorso scalare, che con teste da 256
+tiene solo 8 righe di query per workgroup (16 righe esauriscono i registri: 24 GFLOPS) e rilegge
+K/V per ogni gruppo. A 8,7k di contesto la FA era il 49% del prefill (10 layer × ~220 ms per ubatch
+da 512). Nessun parametro del percorso scalare aiutava (blocchi, subgroup, salto dei blocchi
+mascherati, K/V q8_0: tutti uguali o peggio).
+
+Kernel nuovo `flash_attn_xe_prefill.comp`: un workgroup da 512 thread tiene in memoria condivisa
+32 righe di query (4 token × le 8 teste che condividono la testa K/V, Q in f16 pre-scalato),
+carica blocchi K/V da 32 posizioni una volta per workgroup, Q·K in f16 con somme parziali in f32
+(D diviso su 2 lane + shuffle), accumulatore O distribuito (2 righe × 8 dim per thread), softmax
+online, salto dei blocchi con maschera tutta -inf. Si attiva senza matrix core, f16 K/V, D=256,
+GQA che divide 32, ≥16 token; `GGML_VK_FA_XE_PREFILL=0` torna al percorso vecchio.
+
+| caso (microbench, D=256, 16 teste q / 2 kv) | vecchio | nuovo |
+|---|---|---|
+| 512 token × 8704 kv | 197-223 ms | 75 ms (2,6-3×) |
+| 512 token × 2048 kv | 52 ms | 19 ms |
+| 16-128 token × 8704 kv | 15-81 ms | 3-30 ms |
+
+Modello reale (llama-bench pp512, alla corrente): d0 204 → 202 (invariato), @d8192 107 → 145-150 tok/s (+40%),
+@d16384 79 → 142 tok/s (+80%: con l'attenzione sparsa il costo quasi non cresce più col contesto).
+Qualità: PPL wikitext-2 (16×2048) 6,639 → 6,618 (entro l'errore), test-backend-ops FA 6036/6036 OK.
+
+Cosa ha contato (lezione): sull'Xe-LPG il kernel è limitato dalla latenza, non dai FLOP. Passare da
+256 a 512 thread per workgroup ha dato più di tutto il resto (114 → 77 ms); blocchi di registri
+più grandi con meno thread peggiorano (128 thread: 179 ms). Il prodotto f16 al posto delle
+conversioni f16→f32 non cambia nulla.
+
 ## Profilo per token, variante A (`GGML_VK_PERF_LOGGER`, ms)
 | ms | op | GB/s effettivi |
 |---|---|---|

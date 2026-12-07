@@ -1,0 +1,382 @@
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+index 0186455..0140ebd 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-push-constants.h
+@@ -167,6 +167,14 @@ struct vk_flash_attn_push_constants {
+ 
+ static_assert(sizeof(vk_flash_attn_push_constants) <= 128, "sizeof(vk_flash_attn_push_constants) must be <= 128");
+ 
++// yoga-ai: flash_attn_xe_prefill.comp
++struct vk_fa_xe_prefill_push_constants {
++    uint32_t N, KV, G, TOK;
++    uint32_t q_n1, q_n2, k_n1, k_n2, v_n1, v_n2, m_n1, d_n1, d_n2;
++    uint32_t q_off, k_off, v_off, m_off, d_off;
++    float scale;
++};
++
+ struct vk_xe_fa_push_constants {
+     uint32_t neq1;
+     uint32_t neq2;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 68c9ead..3d59a53 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1028,6 +1028,7 @@ struct vk_device_struct {
+     vk_pipeline pipeline_dsv4_hc_pre_f32;
+     vk_pipeline pipeline_dsv4_hc_pre_gated_f32;
+     vk_pipeline pipeline_dsv4_hc_post_f32;
++    vk_pipeline pipeline_fa_xe_prefill_d256;  // yoga-ai
+     vk_pipeline pipeline_dsv4_hc_post_nocomb_f32;
+     vk_pipeline pipeline_top_k_mask_f16;
+     vk_pipeline pipeline_top_k_mask_f32;
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 75062d7..03376e1 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -4342,6 +4342,7 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
+ 
+     ggml_vk_create_pipeline(device, device->pipeline_dsv4_hc_pre_f32,        "dsv4_hc_pre_f32",        dsv4_hc_pre_f32_len,  dsv4_hc_pre_f32_data,  "main", 3, sizeof(vk_op_dsv4_hc_pre_push_constants),  {256, 1, 1}, { 256, 0 }, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_dsv4_hc_pre_gated_f32,  "dsv4_hc_pre_gated_f32",  dsv4_hc_pre_f32_len,  dsv4_hc_pre_f32_data,  "main", 3, sizeof(vk_op_dsv4_hc_pre_push_constants),  {256, 1, 1}, { 256, 1 }, 1);
++    ggml_vk_create_pipeline(device, device->pipeline_fa_xe_prefill_d256, "fa_xe_prefill_d256", flash_attn_xe_prefill_len, flash_attn_xe_prefill_data, "main", 5, sizeof(vk_fa_xe_prefill_push_constants), {1, 1, 1}, { 256, 0u, getenv("GGML_VK_FA_XE_DBG") ? (uint32_t)atoi(getenv("GGML_VK_FA_XE_DBG")) : 0u, getenv("GGML_VK_FA_XE_SR") ? (uint32_t)atoi(getenv("GGML_VK_FA_XE_SR")) : 2u, getenv("GGML_VK_FA_XE_BC") ? (uint32_t)atoi(getenv("GGML_VK_FA_XE_BC")) : 32u, getenv("GGML_VK_FA_XE_WG") ? (uint32_t)atoi(getenv("GGML_VK_FA_XE_WG")) : 512u, getenv("GGML_VK_FA_XE_DS") ? (uint32_t)atoi(getenv("GGML_VK_FA_XE_DS")) : 2u }, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_dsv4_hc_post_f32,       "dsv4_hc_post_f32",       dsv4_hc_post_f32_len, dsv4_hc_post_f32_data, "main", 5, sizeof(vk_op_dsv4_hc_post_push_constants), {256, 1, 1}, { 256, 1 }, 1);
+     ggml_vk_create_pipeline(device, device->pipeline_dsv4_hc_post_nocomb_f32,"dsv4_hc_post_nocomb_f32",dsv4_hc_post_f32_len, dsv4_hc_post_f32_data, "main", 5, sizeof(vk_op_dsv4_hc_post_push_constants), {256, 1, 1}, { 256, 0 }, 1);
+ 
+@@ -9566,7 +9567,60 @@ static bool ggml_vk_flash_attn_cm2_bias_stage_shmem_support(const vk_device& dev
+     return uint64_t(bias_sh) + iq_shmem + device->coopmat2_reserved_shmem <= device->properties.limits.maxComputeSharedMemorySize;
+ }
+ 
++// yoga-ai: dedicated prefill kernel for devices without matrix cores (FA_SCALAR path).
++// Returns false when the case is not covered; the generic path then runs.
++static bool ggml_vk_flash_attn_xe_prefill(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * q, const ggml_tensor * k, const ggml_tensor * v, const ggml_tensor * mask, const ggml_tensor * sinks, ggml_tensor * dst) {
++    static const int env = getenv("GGML_VK_FA_XE_PREFILL") ? atoi(getenv("GGML_VK_FA_XE_PREFILL")) : 1;
++    static const int min_tok = getenv("GGML_VK_FA_XE_PREFILL_MIN") ? atoi(getenv("GGML_VK_FA_XE_PREFILL_MIN")) : 16;
++    if (!env || ctx->device->coopmat_support || ctx->device->coopmat2) {
++        return false;
++    }
++    const uint32_t D = (uint32_t)k->ne[0];
++    vk_pipeline pipeline = D == 256 ? ctx->device->pipeline_fa_xe_prefill_d256 : nullptr;  // the PV split assumes D/8 == 32
++    if (!pipeline || v->ne[0] != D || q->ne[0] != D || dst->ne[0] != D) return false;
++    if (q->type != GGML_TYPE_F32 || k->type != GGML_TYPE_F16 || v->type != GGML_TYPE_F16 || dst->type != GGML_TYPE_F32) return false;
++    if (!mask || mask->type != GGML_TYPE_F16 || mask->ne[2] > 1 || mask->ne[3] > 1) return false;
++    if (sinks || dst->src[5] || ggml_flash_attn_ext_bias_is_indexed(dst)) return false;
++    if (ggml_get_op_params_f32(dst, 1) != 0.0f || ggml_get_op_params_f32(dst, 2) != 0.0f) return false;  // alibi, softcap
++    if (q->ne[3] != 1 || k->ne[3] != 1 || v->ne[3] != 1) return false;
++    const uint32_t N = (uint32_t)q->ne[1];
++    const uint32_t KV = (uint32_t)k->ne[1];
++    if ((int)N < min_tok || v->ne[1] != k->ne[1] || k->ne[2] != v->ne[2] || q->ne[2] % k->ne[2] != 0) return false;
++    if (mask->ne[0] < KV || mask->ne[1] < N) return false;
++    const uint32_t G = (uint32_t)(q->ne[2] / k->ne[2]);
++    if (G > 32 || 32 % G != 0) return false;
++    auto al16 = [&](const ggml_tensor * t) {
++        return (t->nb[1] % 16) == 0 && (t->nb[2] % 16) == 0 && (get_misalign_bytes(ctx, t) % 16) == 0;
++    };
++    if (!al16(q) || !al16(k) || !al16(v) || !al16(dst) || (mask->nb[1] % 2) != 0) return false;
++
++    ggml_pipeline_request_descriptor_sets(ctx, pipeline, 1);
++    const vk_subbuffer q_buf = ggml_vk_tensor_subbuffer(ctx, q,    true);
++    const vk_subbuffer k_buf = ggml_vk_tensor_subbuffer(ctx, k,    true);
++    const vk_subbuffer v_buf = ggml_vk_tensor_subbuffer(ctx, v,    true);
++    const vk_subbuffer m_buf = ggml_vk_tensor_subbuffer(ctx, mask, true);
++    const vk_subbuffer d_buf = ggml_vk_tensor_subbuffer(ctx, dst,  true);
++
++    const uint32_t TOK = 32 / G;
++    vk_fa_xe_prefill_push_constants pc = {
++        N, KV, G, TOK,
++        (uint32_t)(q->nb[1] / 16), (uint32_t)(q->nb[2] / 16),
++        (uint32_t)(k->nb[1] / 16), (uint32_t)(k->nb[2] / 16),
++        (uint32_t)(v->nb[1] / 16), (uint32_t)(v->nb[2] / 16),
++        (uint32_t)(mask->nb[1] / 2),
++        (uint32_t)(dst->nb[1] / 16), (uint32_t)(dst->nb[2] / 16),
++        get_misalign_bytes(ctx, q) / 16, get_misalign_bytes(ctx, k) / 16, get_misalign_bytes(ctx, v) / 16,
++        get_misalign_bytes(ctx, mask) / 2, get_misalign_bytes(ctx, dst) / 16,
++        ggml_get_op_params_f32(dst, 0),
++    };
++    ggml_vk_dispatch_pipeline(ctx, subctx, pipeline, { q_buf, k_buf, v_buf, m_buf, d_buf }, pc, { CEIL_DIV(N, TOK), (uint32_t)k->ne[2], 1 });
++    return true;
++}
++
+ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const ggml_tensor * q, const ggml_tensor * k, const ggml_tensor * v, const ggml_tensor * mask, const ggml_tensor * sinks, ggml_tensor * dst) {
++    if (ggml_vk_flash_attn_xe_prefill(ctx, subctx, q, k, v, mask, sinks, dst)) {
++        return;
++    }
+     VK_LOG_DEBUG("ggml_vk_flash_attn((" << q << ", name=" << q->name << ", type=" << q->type << ", ne0=" << q->ne[0] << ", ne1=" << q->ne[1] << ", ne2=" << q->ne[2] << ", ne3=" << q->ne[3] << ", nb0=" << q->nb[0] << ", nb1=" << q->nb[1] << ", nb2=" << q->nb[2] << ", nb3=" << q->nb[3];
+     std::cerr << "), (" << k << ", name=" << k->name << ", type=" << k->type << ", ne0=" << k->ne[0] << ", ne1=" << k->ne[1] << ", ne2=" << k->ne[2] << ", ne3=" << k->ne[3] << ", nb0=" << k->nb[0] << ", nb1=" << k->nb[1] << ", nb2=" << k->nb[2] << ", nb3=" << k->nb[3];
+     std::cerr << "), (" << v << ", name=" << v->name << ", type=" << v->type << ", ne0=" << v->ne[0] << ", ne1=" << v->ne[1] << ", ne2=" << v->ne[2] << ", ne3=" << v->ne[3] << ", nb0=" << v->nb[0] << ", nb1=" << v->nb[1] << ", nb2=" << v->nb[2] << ", nb3=" << v->nb[3];
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_xe_prefill.comp b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_xe_prefill.comp
+new file mode 100644
+index 0000000..c5ed2e6
+--- /dev/null
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_xe_prefill.comp
+@@ -0,0 +1,239 @@
++#version 450
++
++// yoga-ai: flash attention prefill for GPUs without matrix cores (Intel Xe-LPG).
++//
++// One workgroup owns BR query rows that share one KV head: TOK = BR / G tokens times the
++// G query heads of that KV head. Q (pre-scaled, f16) stays in shared memory for the whole
++// KV loop, K/V blocks of BC positions go through shared memory once per workgroup, the
++// output accumulator is spread over the threads (RPT rows x 8 dims each), so no thread holds
++// a full head row and HSK=HSV=256 fits without spilling. Blocks whose mask is -inf for all
++// rows are skipped. f16 K/V, f16 mask broadcast over heads, f32 Q and dst.
++
++#extension GL_EXT_shader_16bit_storage : require
++#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
++#extension GL_EXT_control_flow_attributes : enable
++#extension GL_KHR_shader_subgroup_shuffle : require
++
++// spec constants: the host passes { D, 0, DBG, SR, BC, WG, DS }; defaults tuned on Xe-LPG (155H):
++// WG=512, DS=2, SR=2, BC=32 -> 2.6x the scalar path at 512 tokens x 8.7k kv
++layout(constant_id = 0) const uint D   = 256;  // HSK == HSV; the PV split needs D / 8 == 32
++layout(constant_id = 2) const uint DBG = 0;    // profiling: 1 skips Q.K, 2 P.V, 4 the K/V loads, 8 softmax
++layout(constant_id = 3) const uint SR  = 2;    // Q.K register tile rows per lane group
++layout(constant_id = 4) const uint BC  = 32;   // kv positions per block
++layout(constant_id = 5) const uint WG  = 512;  // threads
++layout(constant_id = 6) const uint DS  = 2;    // adjacent lanes splitting D in Q.K, summed with shuffles
++
++const uint BR  = 32;                 // query rows per workgroup
++const uint D8  = D / 8;              // uvec4 (8 halves) per row
++const uint KS  = D8 + 1;             // padded row stride for Q/K, against bank conflicts
++const uint RPT = BR / (WG / 32);     // rows per thread in P.V
++const uint SC  = (BR * BC * DS / WG) / SR;  // Q.K register tile cols
++
++layout(local_size_x_id = 5, local_size_y = 1, local_size_z = 1) in;
++
++layout(push_constant) uniform parameter {
++    uint N;      // query tokens
++    uint KV;     // kv positions
++    uint G;      // query heads per kv head
++    uint TOK;    // tokens per workgroup = BR / G
++    uint q_n1; uint q_n2;   // vec4 units
++    uint k_n1; uint k_n2;   // uvec4 units
++    uint v_n1; uint v_n2;   // uvec4 units
++    uint m_n1;              // halves
++    uint d_n1; uint d_n2;   // vec4 units
++    uint q_off; uint k_off; uint v_off; uint m_off; uint d_off;
++    float scale;
++} p;
++
++layout(binding = 0, std430) readonly  buffer Qb { vec4      q[]; };
++layout(binding = 1, std430) readonly  buffer Kb { uvec4     k[]; };
++layout(binding = 2, std430) readonly  buffer Vb { uvec4     v[]; };
++layout(binding = 3, std430) readonly  buffer Mb { float16_t m[]; };
++layout(binding = 4, std430) writeonly buffer Ob { vec4      o[]; };
++
++shared uvec4 Qs[BR * KS];
++shared uvec4 Ks[BC * KS];
++shared uvec4 Vs[BC * D8];
++shared float Ps[BR * BC];
++shared float m_s[BR];
++shared float l_s[BR];
++shared float a_s[BR];
++shared uint  any_s;
++
++const float NEG_INF = uintBitsToFloat(0xFF800000u);
++
++vec4 ps4(uint i4) { return vec4(Ps[i4 * 4], Ps[i4 * 4 + 1], Ps[i4 * 4 + 2], Ps[i4 * 4 + 3]); }
++void ps4w(uint i4, vec4 x) { Ps[i4 * 4] = x.x; Ps[i4 * 4 + 1] = x.y; Ps[i4 * 4 + 2] = x.z; Ps[i4 * 4 + 3] = x.w; }
++
++void unpack8(uvec4 u, out vec4 lo, out vec4 hi) {
++    lo = vec4(unpackHalf2x16(u.x), unpackHalf2x16(u.y));
++    hi = vec4(unpackHalf2x16(u.z), unpackHalf2x16(u.w));
++}
++
++void main() {
++    const uint t    = gl_LocalInvocationID.x;
++    const uint tok0 = gl_WorkGroupID.x * p.TOK;
++    const uint kvh  = gl_WorkGroupID.y;
++
++    // Q tile -> shared, scaled, f16
++    for (uint idx = t; idx < BR * D8; idx += WG) {
++        const uint r = idx / D8, d8 = idx % D8;
++        const uint tok = tok0 + r / p.G;
++        const uint head = kvh * p.G + r % p.G;
++        uvec4 u = uvec4(0);
++        if (r < p.TOK * p.G && tok < p.N) {
++            const uint qi = p.q_off + tok * p.q_n1 + head * p.q_n2 + d8 * 2;
++            const vec4 a = q[qi] * p.scale, b = q[qi + 1] * p.scale;
++            u = uvec4(packHalf2x16(a.xy), packHalf2x16(a.zw), packHalf2x16(b.xy), packHalf2x16(b.zw));
++        }
++        Qs[r * KS + d8] = u;
++    }
++    if (t < BR) {
++        m_s[t] = NEG_INF;
++        l_s[t] = 0.0;
++    }
++
++    const uint c  = t % 32;      // S: kv column
++    const uint dg = t % 32;      // PV: group of 8 output dims
++    const uint rg = t / 32;      // rows rg*RPT .. rg*RPT+RPT-1
++
++    vec4 acc_lo[RPT], acc_hi[RPT];
++    [[unroll]] for (uint i = 0; i < RPT; ++i) { acc_lo[i] = vec4(0); acc_hi[i] = vec4(0); }
++
++    for (uint kv0 = 0; kv0 < p.KV; kv0 += BC) {
++        if (t == 0) any_s = 0;
++        barrier();
++
++        // mask tile -> Ps
++        bool any = false;
++        for (uint idx = t; idx < BR * BC; idx += WG) {
++            const uint r = idx / BC, cc = idx % BC;
++            const uint tok = tok0 + r / p.G;
++            const uint col = kv0 + cc;
++            float mv = NEG_INF;
++            if (r < p.TOK * p.G && tok < p.N && col < p.KV) {
++                mv = float(m[p.m_off + tok * p.m_n1 + col]);
++            }
++            Ps[idx] = mv;
++            any = any || mv != NEG_INF;
++        }
++        if (any) any_s = 1;
++        barrier();
++        const bool live = any_s != 0;
++        if (!live) {
++            barrier();  // everyone has read any_s before thread 0 resets it
++            continue;   // uniform
++        }
++
++        // K/V tile -> shared
++        for (uint idx = t; idx < BC * D8; idx += WG) {
++            const uint cc = idx / D8, d8 = idx % D8;
++            const uint col = kv0 + cc;
++            uvec4 kk = uvec4(0), vv = uvec4(0);
++            if ((DBG & 4) == 0 && col < p.KV) {
++                kk = k[p.k_off + col * p.k_n1 + kvh * p.k_n2 + d8];
++                vv = v[p.v_off + col * p.v_n1 + kvh * p.v_n2 + d8];
++            }
++            Ks[cc * KS + d8] = kk;
++            Vs[cc * D8 + d8] = vv;
++        }
++        barrier();
++
++        // S = Q K^T (+ mask): DS adjacent lanes split D and sum with shuffles; each lane group
++        // owns SR rows x SC cols, cols strided by BC / SC
++        {
++            const uint CS  = BC / SC;
++            const uint u   = t / DS;
++            const uint ds  = t % DS;
++            const uint sc0 = u % CS;
++            const uint sr0 = (u / CS) * SR;
++            float s[SR][SC];
++            [[unroll]] for (uint i = 0; i < SR; ++i) [[unroll]] for (uint j = 0; j < SC; ++j) s[i][j] = 0.0;
++            if ((DBG & 1) == 0) [[unroll]] for (uint jd = 0; jd < D8 / DS; ++jd) {
++                const uint d8 = jd * DS + ds;
++                f16vec4 k0[SC], k1[SC];
++                [[unroll]] for (uint j = 0; j < SC; ++j) {
++                    const uvec4 kk = Ks[(sc0 + j * CS) * KS + d8];
++                    k0[j] = f16vec4(unpackFloat2x16(kk.x), unpackFloat2x16(kk.y));
++                    k1[j] = f16vec4(unpackFloat2x16(kk.z), unpackFloat2x16(kk.w));
++                }
++                [[unroll]] for (uint i = 0; i < SR; ++i) {
++                    const uvec4 qq = Qs[(sr0 + i) * KS + d8];
++                    const f16vec4 q0 = f16vec4(unpackFloat2x16(qq.x), unpackFloat2x16(qq.y));
++                    const f16vec4 q1 = f16vec4(unpackFloat2x16(qq.z), unpackFloat2x16(qq.w));
++                    [[unroll]] for (uint j = 0; j < SC; ++j) {
++                        s[i][j] += float(dot(q0, k0[j]) + dot(q1, k1[j]));
++                    }
++                }
++            }
++            [[unroll]] for (uint i = 0; i < SR; ++i) [[unroll]] for (uint j = 0; j < SC; ++j) {
++                float x = s[i][j];
++                [[unroll]] for (uint w = 1; w < DS; w *= 2) x += subgroupShuffleXor(x, w);
++                if ((i * SC + j) % DS == ds) {
++                    const uint idx = (sr0 + i) * BC + sc0 + j * CS;
++                    Ps[idx] += x;
++                }
++            }
++        }
++        barrier();
++
++        // online softmax, one thread per row
++        if ((DBG & 8) == 0 && t < BR) {
++            const float mold = m_s[t];
++            float mx = mold;
++            [[unroll]] for (uint c4 = 0; c4 < BC / 4; ++c4) {
++                const vec4 sv = ps4(t * (BC / 4) + c4);
++                mx = max(mx, max(max(sv.x, sv.y), max(sv.z, sv.w)));
++            }
++            float alpha = 1.0;
++            float sum = 0.0;
++            if (mx == NEG_INF) {
++                [[unroll]] for (uint c4 = 0; c4 < BC / 4; ++c4) ps4w(t * (BC / 4) + c4, vec4(0));
++            } else {
++                alpha = exp(mold - mx);   // mold = -inf -> 0
++                [[unroll]] for (uint c4 = 0; c4 < BC / 4; ++c4) {
++                    const vec4 pv = exp(ps4(t * (BC / 4) + c4) - mx);
++                    ps4w(t * (BC / 4) + c4, pv);
++                    sum += pv.x + pv.y + pv.z + pv.w;
++                }
++                m_s[t] = mx;
++            }
++            l_s[t] = l_s[t] * alpha + sum;
++            a_s[t] = alpha;
++        }
++        barrier();
++
++        // O = O*alpha + P V
++        [[unroll]] for (uint i = 0; i < RPT; ++i) {
++            const float a = a_s[rg * RPT + i];
++            acc_lo[i] *= a;
++            acc_hi[i] *= a;
++        }
++        if ((DBG & 2) == 0) [[unroll]] for (uint c4 = 0; c4 < BC / 4; ++c4) {
++            vec4 pr[RPT];
++            [[unroll]] for (uint i = 0; i < RPT; ++i) pr[i] = ps4((rg * RPT + i) * (BC / 4) + c4);
++            [[unroll]] for (uint j = 0; j < 4; ++j) {
++                vec4 v0, v1;
++                unpack8(Vs[(c4 * 4 + j) * D8 + dg], v0, v1);
++                [[unroll]] for (uint i = 0; i < RPT; ++i) {
++                    acc_lo[i] += pr[i][j] * v0;
++                    acc_hi[i] += pr[i][j] * v1;
++                }
++            }
++        }
++        barrier();
++    }
++
++    [[unroll]] for (uint i = 0; i < RPT; ++i) {
++        const uint r = rg * RPT + i;
++        const uint tok = tok0 + r / p.G;
++        const uint head = kvh * p.G + r % p.G;
++        if (r < p.TOK * p.G && tok < p.N) {
++            const float l = l_s[r];
++            const float inv = l > 0.0 ? 1.0 / l : 0.0;
++            const uint oi = p.d_off + tok * p.d_n2 + head * p.d_n1 + dg * 2;
++            o[oi]     = acc_lo[i] * inv;
++            o[oi + 1] = acc_hi[i] * inv;
++        }
++    }
++}
+diff --git a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+index a905b7c..da4529a 100644
+--- a/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
++++ b/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp
+@@ -1114,6 +1114,7 @@ void process_shaders() {
+     string_to_spv("dsv4_hc_comb_f32", "dsv4_hc_comb.comp", {});
+     string_to_spv("dsv4_hc_pre_f32",  "dsv4_hc_pre.comp",  {});
+     string_to_spv("dsv4_hc_post_f32", "dsv4_hc_post.comp", {});
++    string_to_spv("flash_attn_xe_prefill", "flash_attn_xe_prefill.comp", {});
+     string_to_spv("top_k_mask_f16", "top_k_mask.comp", {{"MASK_TYPE", "uint16_t"}});
+     string_to_spv("top_k_mask_f32", "top_k_mask.comp", {{"MASK_TYPE", "uint"}});
+     string_to_spv("cumsum_f32", "cumsum.comp", merge_maps(base_dict, {{"A_TYPE", "float"}, {"D_TYPE", "float"}}));
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index b2cd823..a85d238 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -16510,6 +16510,16 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+     // Same for the Qwen2.5-VL head size
+     test_cases.emplace_back(new test_flash_attn_ext(80, 80, 16, {1, 1}, 4096, 4096, false, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
+ 
++    // yoga-ai: Qwen4-35B-A3B prefill (16 q heads, 2 kv heads, head 256) at depth, f16 K/V
++    for (int64_t nb : {8, 16, 32, 64, 128}) {
++        test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {8, 1}, 8704, nb, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
++    }
++    for (int64_t kv : {2048, 8704}) {
++        test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {8, 1}, kv, 512, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
++        test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {8, 1}, kv, 512, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0));
++        test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {8, 1}, kv, 512, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_F16));
++    }
++
+     // GCN sparse attention break-even for multiple query tokens.
+     for (int64_t kv : {16384, 32768, 65536}) {
+         for (int64_t nq : {1, 2, 4, 8, 16, 32, 64}) {
