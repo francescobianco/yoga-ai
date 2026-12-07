@@ -1,0 +1,246 @@
+diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
+index 90082d8..9a9e2af 100644
+--- a/ggml/src/ggml-alloc.c
++++ b/ggml/src/ggml-alloc.c
+@@ -709,6 +709,21 @@ static void ggml_gallocr_free_node(ggml_gallocr_t galloc, struct ggml_tensor * n
+     hn->allocated = false;
+ }
+ 
++// yoga-ai: delay the reuse of freed blocks by GGML_ALLOC_QUARANTINE nodes. Reusing a block right after
++// its last reader forces a write-after-read barrier on GPU backends (on Intel Xe-LPG each barrier
++// drains the GPU, ~16 us); a short quarantine removes most of them at the cost of a larger buffer.
++#define GGML_ALLOC_QUARANTINE_MAX 4096
++struct ggml_alloc_deferred { struct ggml_tensor * t; int release_at; };
++
++static int ggml_alloc_quarantine(void) {
++    static int q = -1;
++    if (q < 0) {
++        const char * e = getenv("GGML_ALLOC_QUARANTINE");
++        q = e ? atoi(e) : 0;
++    }
++    return q;
++}
++
+ static int get_node_buffer_id(const int * node_buffer_ids, int i) {
+     return node_buffer_ids ? node_buffer_ids[i] : 0;
+ }
+@@ -759,10 +774,33 @@ static void ggml_gallocr_alloc_graph_impl(ggml_gallocr_t galloc, struct ggml_cgr
+     }
+ 
+     // allocate tensors
++    const int quarantine = ggml_alloc_quarantine();
++    struct ggml_alloc_deferred deferred[GGML_ALLOC_QUARANTINE_MAX];
++    int n_deferred = 0;
++#define GGML_ALLOC_FREE_OR_DEFER(tt) do { \
++        if (quarantine > 0 && n_deferred < GGML_ALLOC_QUARANTINE_MAX) { \
++            deferred[n_deferred].t = (tt); deferred[n_deferred].release_at = i + quarantine; n_deferred++; \
++        } else { \
++            ggml_gallocr_free_node(galloc, (tt)); \
++        } \
++    } while (0)
++
+     for (int i = 0; i < graph->n_nodes; i++) {
+         struct ggml_tensor * node = graph->nodes[i];
+         int buffer_id = get_node_buffer_id(node_buffer_ids, i);
+ 
++        if (n_deferred > 0) {
++            int w = 0;
++            for (int d = 0; d < n_deferred; d++) {
++                if (deferred[d].release_at <= i) {
++                    ggml_gallocr_free_node(galloc, deferred[d].t);
++                } else {
++                    deferred[w++] = deferred[d];
++                }
++            }
++            n_deferred = w;
++        }
++
+         // allocate parents (only leafs need to be allocated at this point)
+         for (int j = 0; j < GGML_MAX_SRC; j++) {
+             struct ggml_tensor * parent = node->src[j];
+@@ -808,16 +846,20 @@ static void ggml_gallocr_alloc_graph_impl(ggml_gallocr_t galloc, struct ggml_cgr
+                     AT_PRINTF("view_src %s: %d children, %d views\n",
+                         view_src->name, view_src_hn->n_children, view_src_hn->n_views);
+                     if (view_src_hn->n_views == 0 && view_src_hn->n_children == 0 && view_src_hn->allocated) {
+-                        ggml_gallocr_free_node(galloc, view_src);
++                        GGML_ALLOC_FREE_OR_DEFER(view_src);
+                     }
+                 }
+                 else if (p_hn->allocated) {
+-                    ggml_gallocr_free_node(galloc, parent);
++                    GGML_ALLOC_FREE_OR_DEFER(parent);
+                 }
+             }
+             AT_PRINTF("\n");
+         }
+     }
++    for (int d = 0; d < n_deferred; d++) {
++        ggml_gallocr_free_node(galloc, deferred[d].t);
++    }
++#undef GGML_ALLOC_FREE_OR_DEFER
+ }
+ 
+ static bool ggml_gallocr_reserve_n_impl(
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-common.h b/ggml/src/ggml-vulkan/ggml-vulkan-common.h
+index a3908b2..ef1ec7b 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-common.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-common.h
+@@ -285,8 +285,14 @@ size_t ggml_vk_descriptor_offset(size_t tensor_offset, size_t alignment, size_t
+ uint32_t ggml_vk_concat_unit_size(ggml_type type);
+ bool ggml_vk_concat_supported(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst);
+ 
++// yoga-ai profiling: set while recording a node matched by GGML_VK_SKIP, its dispatches are dropped
++extern thread_local bool ggml_vk_skip_dispatch;
++
+ template <typename T>
+ inline void ggml_vk_dispatch_pipeline(ggml_backend_vk_context* ctx, vk_context& subctx, vk_pipeline& pipeline, std::initializer_list<vk::DescriptorBufferInfo> const& descriptor_buffer_infos, const T &push_constants, std::array<uint32_t, 3> elements) {
++    if (ggml_vk_skip_dispatch) {
++        return;
++    }
+     const uint32_t wg0 = CEIL_DIV(elements[0], pipeline->wg_denoms[0]);
+     const uint32_t wg1 = CEIL_DIV(elements[1], pipeline->wg_denoms[1]);
+     const uint32_t wg2 = CEIL_DIV(elements[2], pipeline->wg_denoms[2]);
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+index 03376e1..0729a1a 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -1217,6 +1217,18 @@ void ggml_vk_sync_buffers(ggml_backend_vk_context* ctx, vk_context& subctx) {
+         ctx->prealloc_x_need_sync = ctx->prealloc_y_need_sync = ctx->prealloc_split_k_need_sync = false;
+     }
+ 
++    // yoga-ai experiment: GGML_VK_BARRIER=0 none (timing only, wrong results), 1 compute-only
++    static const int barrier_mode = getenv("GGML_VK_BARRIER") ? atoi(getenv("GGML_VK_BARRIER")) : 2;
++    if (!transfer_queue && barrier_mode == 0) {
++        return;
++    }
++    if (!transfer_queue && barrier_mode == 1) {
++        subctx->s->buffer->buf.pipelineBarrier(
++            vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eComputeShader, {},
++            { { vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eShaderRead | vk::AccessFlagBits::eShaderWrite } }, {}, {});
++        return;
++    }
++
+     subctx->s->buffer->buf.pipelineBarrier(
+         subctx->p->q->stage_flags,
+         subctx->p->q->stage_flags,
+@@ -7915,8 +7927,13 @@ static bool ggml_vk_should_use_mmvq(const vk_device& device, uint32_t m, uint32_
+             return false;
+         }
+ 
+-        if (k < 2048) {
+-            return false;
++        {
++            // yoga-ai: GGML_VK_INTEL_MMVQ_MIN_K lowers the k threshold on Intel iGPUs. On the 155H, k=256 made
++            // expert down -20% in the perf logger but no measurable tok/s change (barrier-bound decode).
++            static const uint32_t min_k = getenv("GGML_VK_INTEL_MMVQ_MIN_K") ? (uint32_t) atoi(getenv("GGML_VK_INTEL_MMVQ_MIN_K")) : 2048;
++            if (k < ((device->architecture == vk_device_architecture::INTEL_XE2 || !device->uma) ? 2048u : min_k)) {
++                return false;
++            }
+         }
+ 
+         switch (src0_type) {
+@@ -14481,6 +14498,43 @@ void ggml_vk_preallocate_buffers(ggml_backend_vk_context * ctx, vk_context subct
+     }
+ }
+ 
++thread_local bool ggml_vk_skip_dispatch = false;
++
++// yoga-ai profiling: GGML_VK_SKIP="OP[:k,m];OP..." drops the dispatches of matching nodes (output is garbage,
++// timing is real): the tok/s delta is the in-situ cost of those ops. k,m match src0 ne0, ne1.
++static bool ggml_vk_skip_node(const ggml_tensor * node) {
++    struct item { std::string op; int64_t k, m; };
++    static const std::vector<item> items = [] {
++        std::vector<item> v;
++        const char * e = getenv("GGML_VK_SKIP");
++        if (!e) return v;
++        std::string s(e);
++        size_t pos = 0;
++        while (pos < s.size()) {
++            size_t end = s.find(';', pos);
++            if (end == std::string::npos) end = s.size();
++            std::string tok = s.substr(pos, end - pos);
++            item it{tok, -1, -1};
++            size_t c = tok.find(':');
++            if (c != std::string::npos) {
++                it.op = tok.substr(0, c);
++                long long k = -1, m = -1;
++                sscanf(tok.c_str() + c + 1, "%lld,%lld", &k, &m);
++                it.k = k; it.m = m;
++            }
++            v.push_back(it);
++            pos = end + 1;
++        }
++        return v;
++    }();
++    for (const auto & it : items) {
++        if (it.op != "ALL" && it.op != ggml_op_name(node->op)) continue;
++        if (it.k >= 0 && (!node->src[0] || node->src[0]->ne[0] != it.k || node->src[0]->ne[1] != it.m)) continue;
++        return true;
++    }
++    return false;
++}
++
+ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, int node_idx, ggml_tensor *node_begin, int node_idx_begin, bool last_node, bool almost_ready, bool submit){
+     ggml_tensor * node = cgraph->nodes[node_idx];
+     if (ggml_is_empty(node) || ggml_op_is_empty(node->op) || !node->buffer) {
+@@ -14555,6 +14609,7 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+             return false;
+         };
+ 
++        const char * sync_reason = "?";
+         // For all fused ops, check if the destination node or any of the source
+         // nodes require synchronization.
+         for (int32_t i = 0; i < ctx->num_additional_fused_ops + 1 && !need_sync; ++i) {
+@@ -14563,6 +14618,7 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+             if (ctx->fused_ops_write_mask & (1 << i)) {
+                 if (overlaps_unsynced(cur_node, ctx->unsynced_nodes_read) || overlaps_unsynced(cur_node, ctx->unsynced_nodes_written)) {
+                     need_sync = true;
++                    sync_reason = overlaps_unsynced(cur_node, ctx->unsynced_nodes_read) ? "WAR" : "WAW";
+                     break;
+                 }
+             }
+@@ -14572,6 +14628,7 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+                 }
+                 if (overlaps_unsynced(cur_node->src[j], ctx->unsynced_nodes_written)) {
+                     need_sync = true;
++                    sync_reason = "RAW";
+                     break;
+                 }
+             }
+@@ -14579,7 +14636,7 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+ 
+         if (need_sync) {
+             if (vk_enable_sync_logger) {
+-                std::cerr <<  "sync" << std::endl;
++                std::cerr <<  "sync " << sync_reason << std::endl;
+             }
+             ctx->unsynced_nodes_written.clear();
+             ctx->unsynced_nodes_read.clear();
+@@ -14624,6 +14681,9 @@ bool ggml_vk_build_graph(ggml_backend_vk_context * ctx, ggml_cgraph * cgraph, in
+     // closed explicitly below, and by the destructor on the early returns
+     ggml_vk_debug_label dbg(compute_ctx, cgraph, node_idx, ctx->num_additional_fused_ops);
+ 
++    ggml_vk_skip_dispatch = ggml_vk_skip_node(node);
++    struct skip_reset { ~skip_reset() { ggml_vk_skip_dispatch = false; } } skip_reset_guard;
++
+     switch (node->op) {
+     case GGML_OP_REPEAT:
+         ggml_vk_repeat(ctx, compute_ctx, src0, node);
+diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
+index a85d238..b04fce5 100644
+--- a/tests/test-backend-ops.cpp
++++ b/tests/test-backend-ops.cpp
+@@ -16510,6 +16510,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
+     // Same for the Qwen2.5-VL head size
+     test_cases.emplace_back(new test_flash_attn_ext(80, 80, 16, {1, 1}, 4096, 4096, false, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));
+ 
++    // yoga-ai: Qwen4-35B-A3B decode mat-vecs (experts q4_K 8 of 256, dense q5_K)
++    test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_Q4_K, GGML_TYPE_F32, 256, 8, false, 512, 1, 2048));
++    test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_Q4_K, GGML_TYPE_F32, 256, 8, false, 2048, 1, 512));
++    for (auto mk : std::vector<std::array<int64_t, 2>>{{8192, 256}, {2048, 4096}, {12288, 2048}, {512, 2048}, {260, 8192}}) {
++        test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q5_K, GGML_TYPE_F32, mk[0], 1, mk[1], {1, 1}, {1, 1}));
++    }
++
+     // yoga-ai: Qwen4-35B-A3B prefill (16 q heads, 2 kv heads, head 256) at depth, f16 K/V
+     for (int64_t nb : {8, 16, 32, 64, 128}) {
+         test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {8, 1}, 8704, nb, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_F16, GGML_TYPE_F16));

@@ -123,6 +123,35 @@ Cosa ha contato (lezione): sull'Xe-LPG il kernel è limitato dalla latenza, non 
 più grandi con meno thread peggiorano (128 thread: 179 ms). Il prodotto f16 al posto delle
 conversioni f16→f32 non cambia nulla.
 
+## Dove va davvero il tempo del decode (patch 0007, diagnostica, 2026-12-08)
+
+Il perf logger serializza le op e i microbench di test-backend-ops sovrappongono copie indipendenti:
+nessuno dei due dà il costo reale di un'op dentro il token. Strumenti nuovi (spenti di default):
+`GGML_VK_SKIP="OP[:k,m];..."` (o `ALL`) salta i dispatch delle op scelte: il delta di tok/s è il loro
+costo reale. `GGML_VK_BARRIER=0|1` toglie le barriere / le riduce a solo-compute.
+`GGML_VK_SYNC_LOGGER` ora scrive la causa di ogni barriera (RAW/WAR/WAW).
+`GGML_ALLOC_QUARANTINE=N` ritarda di N nodi il riuso dei blocchi liberati.
+
+Base 59,7 ms/token (16,75 tok/s). Costo reale (saltando l'op):
+
+| op | ms/token | GB/s reali |
+|---|---|---|
+| expert (MUL_MAT_ID) | 10,6 | 53 |
+| qkv q5_K 2048→12288 | 10,1 | 51 |
+| hc_up 256→8192 | 6,5 | 18 |
+| q5_K 4096→2048 | 6,1 | 38 |
+| hc_down 8192→260 | 5,3 | 22 |
+| tutte le matmul | 32 | |
+| CPU (tutti i dispatch saltati: 347 tok/s) | 2,9 | |
+
+**Il collo di bottiglia sono le barriere**: senza barriere (risultati sbagliati, solo tempi) il decode va a
+27,7 tok/s (36 ms): ~23 ms/token sono svuotamenti della GPU. Per token: ~1966 dispatch, 1406 barriere
+(1075 RAW = dipendenze vere, 289 WAR + 42 WAW da riuso della memoria) → ~16 µs per barriera. La
+barriera solo-compute costa uguale. La quarantena dell'allocatore toglie solo 66 barriere (i WAR
+diventano RAW poco dopo). Le regolazioni dei kernel expert/hc (righe per workgroup, MMVQ per k piccole)
+migliorano il perf logger ma non i tok/s. Strada: accorciare la catena di dipendenze (fusioni di op
+consecutive, ~27-30 segmenti per layer), non kernel più veloci.
+
 ## Profilo per token, variante A (`GGML_VK_PERF_LOGGER`, ms)
 | ms | op | GB/s effettivi |
 |---|---|---|
