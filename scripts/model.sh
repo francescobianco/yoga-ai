@@ -43,8 +43,8 @@ case "${1:-list}" in
     # Build nostra (scripts/build-llama.sh): int dot attivo, ~1.8x più veloce di LM Studio.
     # -bs (backend sampling): campiona su GPU, evita la sync per token -> 16 -> 22.5 tok/s su LFM2.5-24B.
     # -np 1: un solo agent alla volta, niente KV sprecata per slot paralleli.
-    #   NP=2 (yogaco): una slot in più per le richieste secondarie di Claude Code (titoli ecc.),
-    #   che altrimenti sovrascrivono la cache della conversazione; -kvu: le slot condividono i CTX token.
+    #   Con una slot la cache in RAM (--cache-ram) ripristina la conversazione dopo una richiesta diversa
+    #   (misurato: 26 token rielaborati invece di 6420). NP>1 fa girare le richieste in parallelo: il decode crolla.
     # -ot per_layer_token_embd=CPU: tabella n-gram di Qwen4 in RAM/SSD (mmap), non nell'heap Vulkan.
     # --load-mode mmap: con Vulkan il default 'auto' NON usa mmap e la tabella (11 GB) finisce in RAM anonima -> OOM.
     # --cache-ram 2048: la prompt cache di default arriva a 8 GB di RAM.

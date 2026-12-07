@@ -30,9 +30,9 @@ if curl -sf "$URL/health" >/dev/null 2>&1; then
     echo "        usa MODEL=$cur yogaco, oppure 'make -C $ROOT stop' e riprova." >&2
     exit 1
   fi
-  if [ "$(running_slots || echo 1)" -lt 2 ]; then
-    echo "yogaco: il server gira con una sola slot: le richieste secondarie di Claude Code" >&2
-    echo "        cancellerebbero la cache a ogni turno. Riavvialo: 'make -C $ROOT stop' e rilancia yogaco." >&2
+  if [ "$(running_slots || echo 1)" -gt 1 ]; then
+    echo "yogaco: il server ha più slot: le richieste secondarie di Claude Code girerebbero in parallelo" >&2
+    echo "        alla conversazione e il decode crolla (3-7 tok/s). Riavvialo: 'make -C $ROOT stop' e rilancia yogaco." >&2
     exit 1
   fi
 else
@@ -40,7 +40,7 @@ else
     echo "yogaco: il server yoga-llama si sta già avviando, attendo..." >&2
   else
     echo "yogaco: avvio $MODEL (ctx $CTX) sulla porta $PORT..." >&2
-    make -s -C "$ROOT" serve MODEL="$MODEL" CTX="$CTX" PORT="$PORT" NP=2
+    make -s -C "$ROOT" serve MODEL="$MODEL" CTX="$CTX" PORT="$PORT" NP=1
   fi
   for _ in $(seq 1 600); do
     curl -sf "$URL/health" >/dev/null 2>&1 && break
@@ -69,6 +69,12 @@ export ANTHROPIC_DEFAULT_SONNET_MODEL="$MODEL"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL"
 export CLAUDE_CODE_SUBAGENT_MODEL="$MODEL"
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+# una sola slot (le richieste vanno in fila; la cache in RAM del server ripristina la conversazione dopo
+# una richiesta secondaria): meno richieste accessorie possibile, ognuna fa aspettare la conversazione
+export CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=0
+export CLAUDE_CODE_ENABLE_AWAY_SUMMARY=0
+export CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES=1
+export CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1
 export DISABLE_TELEMETRY=1
 export DISABLE_ERROR_REPORTING=1
 export API_TIMEOUT_MS=3600000        # il primo prefill del prompt di sistema richiede tempo
