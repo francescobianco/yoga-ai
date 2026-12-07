@@ -94,4 +94,11 @@ if "defaultMode" not in perm:
 PY
 
 export YOGACO=1   # la mod yogaco-hud disegna solo con questo marcatore
-exec claude --plugin-dir "$ROOT/mods/yogaco-hud" "$@"
+# Prompt più corto e stabile (il prefill a contesto lungo è il collo di bottiglia, ~100 tok/s):
+# - solo i tool essenziali: le definizioni di Agent, Workflow, ScheduleWakeup... sono ~6k token
+#   (YOGACO_TOOLS=default per averli tutti)
+# - le sezioni che cambiano a ogni avvio (cwd, git status, ambiente) escono dal prompt di sistema:
+#   il prefisso resta identico tra sessioni e la cache in RAM del server lo riusa
+exec claude --plugin-dir "$ROOT/mods/yogaco-hud" \
+  --tools "${YOGACO_TOOLS:-Bash,Read,Edit,Write}" \
+  --exclude-dynamic-system-prompt-sections "$@"
