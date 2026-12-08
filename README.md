@@ -142,7 +142,7 @@ mods/yogaco-hud/         Claude Code mod: speed and context band for yogaco
 patches/                 llama.cpp patches (Vulkan kernels, fusions, server, diagnostics)
 eval/                    agent benchmark and speed scripts
 results/                 JSON results of every agent run
-docs/                    detailed tuning logs (in Italian, for now)
+docs/                    detailed tuning logs
 ```
 
 ## 📚 Deep dives
@@ -150,12 +150,12 @@ docs/                    detailed tuning logs (in Italian, for now)
 - [Qwen4-35B-A3B tuning log](docs/qwen4-35b-a3b-tuning.md): quant layouts, kernel profiles, flash attention, barriers
 - [Vulkan on Xe-LPG tuning log](docs/vulkan-xe-lpg-tuning.md): build flags, mat-vec tuning, LM Studio comparison
 - [Original README (Italian)](docs/README.it.md)
+- [Study: Strata + GSQ-RCO](docs/strata-gsq-rco.md): why Qwen3.8-Flash-Next does not fit 32 GB unified memory
 
-The docs are in Italian for now; English versions are welcome as PRs.
 
 ## 🤝 Contributing
 
-Measurements from other Meteor Lake or Arrow Lake laptops, new model candidates and translations are the most useful
+Measurements from other Meteor Lake or Arrow Lake laptops, and new model candidates are the most useful
 contributions. Please include laptop model, RAM, kernel and Mesa version, power profile and whether you were plugged in.
 
 ## 📄 License
