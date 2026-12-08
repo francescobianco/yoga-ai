@@ -7,7 +7,7 @@ Tuned llama.cpp, quantization layouts and agent tooling that turn a **Core Ultra
 a 35B-parameter MoE model fully offline, fast enough to drive an autonomous coding agent.
 
 [![Hardware](https://img.shields.io/badge/hardware-Core%20Ultra%207%20155H-0071C5?logo=intel&logoColor=white)](#-the-machine)
-[![GPU](https://img.shields.io/badge/iGPU-Arc%20Xe--LPG%20(Meteor%20Lake)-0071C5?logo=intel&logoColor=white)](#-the-machine)
+[![GPU](https://img.shields.io/badge/iGPU-Arc%20Xe--LPG%20%28Meteor%20Lake%29-0071C5?logo=intel&logoColor=white)](#-the-machine)
 [![Backend](https://img.shields.io/badge/backend-Vulkan%20%2B%20Mesa%20ANV-AC162C?logo=vulkan&logoColor=white)](#-what-made-the-difference)
 [![Engine](https://img.shields.io/badge/engine-llama.cpp%20%2B%208%20patches-8A2BE2)](patches/)
 [![Agent eval](https://img.shields.io/badge/agent%20eval-10%2F10-2EA44F)](#-supported-models)
