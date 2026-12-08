@@ -6,7 +6,7 @@ index ea7aa1c..dc26e68 100644
          rm_stdq = 2;
          rm_stdq_int = 2;
      }
-+    // yoga-ai: override per tuning (es. Meteor Lake Xe-LPG)
++    // yoga-ai: env overrides for tuning (e.g. Meteor Lake Xe-LPG)
 +    auto const &env_u32 = [](const char * name, uint32_t def) {
 +        const char * v = getenv(name);
 +        return v ? (uint32_t) atoi(v) : def;
