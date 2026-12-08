@@ -152,6 +152,14 @@ diventano RAW poco dopo). Le regolazioni dei kernel expert/hc (righe per workgro
 migliorano il perf logger ma non i tok/s. Strada: accorciare la catena di dipendenze (fusioni di op
 consecutive, ~27-30 segmenti per layer), non kernel più veloci.
 
+## Fusione SILU nel mat-vec (patch 0008, 2026-12-08, opt-in)
+
+`GGML_VK_SILU_MMV=1`: la silu della catena hc (down_inject → silu → hc_up) viene applicata mentre il mat-vec
+q5_K di hc_up legge B. Output greedy identico, barriere 1406 → 1355 per token, ma tok/s invariati (16,5 vs 16,8,
+rumore): ogni workgroup ricalcola la silu sullo stesso vettore e annulla il risparmio. Lasciata spenta.
+La patch contiene anche `GGML_VK_FA_XE_DEBUG` (motivo del rifiuto del kernel FA prefill per forma).
+Lezione: togliere una barriera vale ~16 µs solo se il lavoro aggiunto al kernel fuso è trascurabile.
+
 ## Profilo per token, variante A (`GGML_VK_PERF_LOGGER`, ms)
 | ms | op | GB/s effettivi |
 |---|---|---|
