@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Misura la velocità reale (prefill e decode separati) via API nativa di LM Studio.
+"""Measure real speed (prefill and decode separately) through LM Studio's native API.
+(The prompts are in Italian on purpose: they match the historical measurements.)
 
-Uso: python3 eval/speed.py --model <identifier> [--runs 3]
+Usage: python3 eval/speed.py --model <identifier> [--runs 3]
 """
 import argparse
 import json
@@ -27,7 +28,7 @@ def main():
     ap.add_argument("--base", default="http://127.0.0.1:1234")
     ap.add_argument("--runs", type=int, default=3)
     a = ap.parse_args()
-    run(a.base, a.model, "ciao", 8)  # warmup
+    run(a.base, a.model, "ciao", 8)  # warm-up
     for name, p in (("short", PROMPT_SHORT), ("long-prompt", PROMPT_LONG)):
         tg, ttft = [], []
         for _ in range(a.runs):

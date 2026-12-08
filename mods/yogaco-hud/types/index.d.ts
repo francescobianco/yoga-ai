@@ -1,17 +1,17 @@
 export type YogacoHud = {
-  /** false se la sessione non è stata avviata da yogaco: la mod non disegna nulla */
+  /** false if the session was not started by yogaco: the mod draws nothing */
   active: boolean
   model: string
-  /** stato del server: idle, prefill, decode, offline */
+  /** server state: idle, prefill, decode, offline */
   phase: 'idle' | 'prefill' | 'decode' | 'offline'
-  /** decode in corso, tok/s (stimato dai token generati tra due letture) */
+  /** decode in progress, tok/s (estimated from tokens generated between two reads) */
   liveDecode: number | null
-  /** ultima richiesta conclusa, dai contatori di /metrics */
+  /** last finished request, from the /metrics counters */
   lastPrefill: number | null
   lastDecode: number | null
   lastPromptTokens: number | null
   lastMtp: number | null
-  /** token nella slot del server e sua finestra */
+  /** tokens in the server slot and its window */
   serverTokens: number | null
   serverCtx: number | null
 }

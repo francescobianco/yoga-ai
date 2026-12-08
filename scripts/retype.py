@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Riconverte solo i tensori scelti di un GGUF, copiando bit-identici tutti gli altri.
+"""Re-quantize only the chosen tensors of a GGUF, copying all the others bit-identical.
 
-Serve per provare tipi con kernel più veloci su Arc Xe-LPG senza riquantizzare il resto
-(llama-quantize riquantizzerebbe anche gli expert IQ4_XS, perdendo qualità).
+Used to try types with faster kernels on Arc Xe-LPG without re-quantizing the rest
+(llama-quantize would also re-quantize the IQ4_XS experts, losing quality).
 
-Uso: scripts/retype.py [--imatrix file.gguf] in.gguf out.gguf 'regex=tipo' ['regex=tipo' ...]
-     tipi: f16, f32, bf16, q8_0, q5_0, q5_1, q4_0, q4_1 (numpy) e q4_k, q5_k, q6_k, q2_k, q3_k
-     (via ggml_quantize_chunk di libggml-base, senza imatrix)
-     es.  scripts/retype.py in.gguf out.gguf '^output\\.weight$=q8_0' 'hc_.*_up=f16'
-I file multi-parte (split) restano tali: split.no / split.count vengono copiati.
+Usage: scripts/retype.py [--imatrix file.gguf] in.gguf out.gguf 'regex=type' ['regex=type' ...]
+       types: f16, f32, bf16, q8_0, q5_0, q5_1, q4_0, q4_1 (numpy) and q4_k, q5_k, q6_k, q2_k, q3_k
+       (through ggml_quantize_chunk from libggml-base; --imatrix applies to these)
+       e.g. scripts/retype.py in.gguf out.gguf '^output\\.weight$=q8_0' 'hc_.*_up=f16'
+Multi-part (split) files stay split: split.no / split.count are copied.
 """
 import re
 import sys
@@ -25,11 +25,11 @@ T = gguf.GGMLQuantizationType
 TYPES = {"f16": T.F16, "f32": T.F32, "bf16": T.BF16, "q8_0": T.Q8_0, "q5_0": T.Q5_0,
          "q5_1": T.Q5_1, "q4_0": T.Q4_0, "q4_1": T.Q4_1,
          "q2_k": T.Q2_K, "q3_k": T.Q3_K, "q4_k": T.Q4_K, "q5_k": T.Q5_K, "q6_k": T.Q6_K}
-GGML_TYPES = {T.Q2_K, T.Q3_K, T.Q4_K, T.Q5_K, T.Q6_K}  # quantizzati dalla libreria C
+GGML_TYPES = {T.Q2_K, T.Q3_K, T.Q4_K, T.Q5_K, T.Q6_K}  # quantized by the C library
 
 
 def load_imatrix(path):
-    """imatrix GGUF (llama-imatrix): nome tensore -> importanza per colonna, (n_expert, n_col) o (n_col,)."""
+    """imatrix GGUF (llama-imatrix): tensor name -> per-column importance, (n_expert, n_col) o (n_col,)."""
     r = gguf.GGUFReader(path)
     t = {x.name: np.asarray(x.data, dtype=np.float32) for x in r.tensors}
     out = {}
@@ -44,8 +44,8 @@ def load_imatrix(path):
 
 
 def ggml_quantize(f, qtype, imat=None):
-    """Quantizza f (righe x colonne, float32) con ggml_quantize_chunk; ritorna uint8 (righe, byte/riga).
-    imat: importanza per colonna (n_col,) oppure per expert (n_expert, n_col) con f di forma (n_expert, righe, n_col)."""
+    """Quantize f (rows x columns, float32) with ggml_quantize_chunk; returns uint8 (rows, bytes/row).
+    imat: per-column importance (n_col,) or per expert (n_expert, n_col) with f shaped (n_expert, rows, n_col)."""
     import ctypes
     lib = getattr(ggml_quantize, "lib", None)
     if lib is None:
@@ -56,7 +56,7 @@ def ggml_quantize(f, qtype, imat=None):
         ggml_quantize.lib = lib
     bs, ts = gguf.GGML_QUANT_SIZES[qtype]
     ncols = f.shape[-1]
-    # un blocco per expert (ognuno con la sua imatrix), oppure tutto insieme
+    # one block per expert (each with its own imatrix), or everything at once
     groups = f.reshape(-1, *f.shape[-2:]) if f.ndim == 3 else f.reshape(1, -1, ncols)
     outs = []
     for e, g in enumerate(groups):
@@ -80,7 +80,7 @@ def main():
     if args and args[0] == "--imatrix":
         imats = load_imatrix(args[1])
         args = args[2:]
-        print(f"imatrix: {len(imats)} tensori", flush=True)
+        print(f"imatrix: {len(imats)} tensors", flush=True)
     src, dst, *rules = args
     rules = [(re.compile(r.rsplit("=", 1)[0]), TYPES[r.rsplit("=", 1)[1].lower()]) for r in rules]
     reader = gguf.GGUFReader(src)
@@ -94,11 +94,11 @@ def main():
         st = field.types[-1] if vt == gguf.GGUFValueType.ARRAY else None
         writer.add_key_value(field.name, field.contents(), vt, sub_type=st)
 
-    # piano: (tensore, nuovo tipo o None)
+    # plan: (tensor, new type or None)
     plan = []
     for t in reader.tensors:
         new = next((ty for rx, ty in rules if rx.search(t.name)), None)
-        # norme, bias e vettori restano F32: sono operandi di op elementwise, non di matmul
+        # norms, biases and vectors stay F32: they feed elementwise ops, not matmuls
         if new == t.tensor_type or len(t.shape) < 2 or "norm" in t.name:
             new = None
         plan.append((t, new))
@@ -108,7 +108,7 @@ def main():
         if new is None:
             writer.add_tensor_info(t.name, t.data.shape, t.data.dtype, t.data.nbytes, t.tensor_type)
             continue
-        ne = [int(x) for x in reversed(t.shape.tolist())]  # numpy order (righe, colonne)
+        ne = [int(x) for x in reversed(t.shape.tolist())]  # numpy order (rows, columns)
         if new in (T.F16, T.F32, T.BF16):
             dt = {T.F16: np.float16, T.F32: np.float32, T.BF16: np.uint8}[new]
             if new == T.BF16:
@@ -120,7 +120,7 @@ def main():
                 writer.add_tensor_info(t.name, tuple(ne), dt, nbytes, new)
         else:
             bs, ts = gguf.GGML_QUANT_SIZES[new]
-            assert ne[-1] % bs == 0, f"{t.name}: righe di {ne[-1]} non multiple di {bs}"
+            assert ne[-1] % bs == 0, f"{t.name}: rows of {ne[-1]} not a multiple of {bs}"
             rowb = ne[-1] // bs * ts
             nbytes = int(np.prod(ne[:-1])) * rowb
             writer.add_tensor_info(t.name, (*ne[:-1], rowb), np.uint8, nbytes, new)

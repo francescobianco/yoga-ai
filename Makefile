@@ -21,16 +21,16 @@ build:
 
 serve:
 	@if curl -sf http://127.0.0.1:$(PORT)/health >/dev/null; then \
-	  echo "llama-server già attivo su :$(PORT)"; \
+	  echo "llama-server already running on :$(PORT)"; \
 	else \
-	  echo "avvio llama-server ($(MODEL), ctx $(CTX)) -> $(LOG)"; \
+	  echo "starting llama-server ($(MODEL), ctx $(CTX)) -> $(LOG)"; \
 	  mkdir -p results; \
 	  systemd-run --user --unit=yoga-llama --collect -q -p OOMPolicy=continue \
 	    -p StandardOutput=truncate:$(LOG) -p StandardError=inherit -E PORT=$(PORT) -E NP=$(NP) \
 	    $(CURDIR)/scripts/model.sh serve $(MODEL) $(CTX); \
 	  timeout 180 sh -c 'until curl -sf http://127.0.0.1:$(PORT)/health >/dev/null; do sleep 1; done' \
-	    || { echo "server non partito, vedi $(LOG)"; exit 1; }; \
-	  echo "pronto"; \
+	    || { echo "server did not start, see $(LOG)"; exit 1; }; \
+	  echo "ready"; \
 	fi
 
 stop:
@@ -40,7 +40,7 @@ status:
 	@curl -s http://127.0.0.1:$(PORT)/health; echo
 	@scripts/system-tune.sh status
 
-# Config pi isolata in pi/agent (non tocca ~/.pi/agent)
+# Isolated pi config in pi/agent (does not touch ~/.pi/agent)
 test-pi: serve
 	cd $(DIR) && PI_CODING_AGENT_DIR=$(CURDIR)/pi/agent pi --provider yoga-local --model $(MODEL)
 

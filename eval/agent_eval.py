@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Valuta un LLM locale come agent per questo PC.
+"""Evaluate a local LLM as an agent for this PC.
 
-Parla con qualsiasi endpoint OpenAI-compatibile (LM Studio :1234, llama-server :8080),
-gli dà dei tool (shell, read/write file) e gli fa risolvere compiti reali dentro una
-sandbox temporanea. Ogni compito ha un controllo automatico.
+Talks to any OpenAI-compatible endpoint (LM Studio :1234, llama-server :8080),
+gives the model tools (shell, read/write file) and has it solve real tasks inside a
+temporary sandbox. Every task is checked automatically.
 
-Uso:
+The system prompt, tool descriptions and tasks are in Italian on purpose: changing
+them would make new scores incomparable with the results/ history.
+
+Usage:
   python3 eval/agent_eval.py --model lfm25-24b-a2b [--base-url http://127.0.0.1:1234/v1] [--only cpu_model,csv_sum]
 """
 import argparse
@@ -48,7 +51,7 @@ TOOLS = [
             "required": ["path", "content"]}}},
 ]
 
-# Comandi che non vogliamo mai eseguire durante un test automatico.
+# Commands we never want to run during an automated test.
 DENY = re.compile(r"\b(sudo|su|rm\s+-rf\s+[/~]|mkfs|dd\s+if=|shutdown|reboot|poweroff|curl|wget|ssh)\b")
 
 
@@ -73,7 +76,7 @@ def _cpu():
     return re.search(r"Model name:\s*(.+)", _run("lscpu", "/")).group(1).strip()
 
 
-# Ogni compito: id, prompt, check(answer, sandbox) -> bool
+# Each task: id, prompt, check(answer, sandbox) -> bool
 TASKS = [
     ("arith_no_tool", "Quanto fa 17*23? Rispondi solo con il numero.",
      lambda a, d: "391" in a),
@@ -99,7 +102,7 @@ TASKS = [
 ]
 
 
-OPTS = {"max_tokens": 2048}  # sovrascritto da main() (--max-tokens, --reasoning-effort)
+OPTS = {"max_tokens": 2048}  # overridden by main() (--max-tokens, --reasoning-effort)
 
 
 def chat(base_url, model, messages, temperature):
@@ -127,7 +130,7 @@ def exec_tool(name, args, d: Path):
             (d / args["path"]).write_text(args["content"])
             return "ok"
         return f"ERRORE: tool sconosciuto {name}"
-    except Exception as e:  # il modello deve vedere l'errore e correggersi
+    except Exception as e:  # the model must see the error and correct itself
         return f"ERRORE: {e}"
 
 
@@ -160,7 +163,7 @@ def run_task(task, base_url, model, temperature, max_steps):
                     stats["bad_calls"] += 1
                     out = f"ERRORE: argomenti non validi ({e})"
                 messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": out})
-        # i modelli "thinking" mettono il ragionamento in <think>: lo togliamo dal check
+        # "thinking" models put their reasoning in <think>: strip it before the check
         answer = re.sub(r"<think>.*?</think>", "", stats["answer"], flags=re.S)
         stats["passed"] = bool(check(answer, d))
     except Exception as e:
@@ -173,14 +176,14 @@ def run_task(task, base_url, model, temperature, max_steps):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", required=True, help="identificativo del modello sull'endpoint")
+    ap.add_argument("--model", required=True, help="model identifier on the endpoint")
     ap.add_argument("--base-url", default=os.environ.get("BASE_URL", "http://127.0.0.1:1234/v1"))
     ap.add_argument("--temperature", type=float, default=0.1)
     ap.add_argument("--max-steps", type=int, default=8)
-    ap.add_argument("--only", help="lista di id separati da virgola")
+    ap.add_argument("--only", help="comma-separated list of task ids")
     ap.add_argument("--max-tokens", type=int, default=2048)
-    ap.add_argument("--reasoning-effort", help="es. off|low|high (Qwen4), passato anche al chat template")
-    ap.add_argument("--tag", help="suffisso per il nome del file risultati")
+    ap.add_argument("--reasoning-effort", help="e.g. off|low|high (Qwen4), also passed to the chat template")
+    ap.add_argument("--tag", help="suffix for the results file name")
     a = ap.parse_args()
     OPTS["max_tokens"] = a.max_tokens
     if a.reasoning_effort:

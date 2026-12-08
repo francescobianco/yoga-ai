@@ -1,6 +1,6 @@
 {
   "name": "yogaco-hud",
   "version": "0.1.0",
-  "description": "yogaco: riga sopra il prompt con modello locale, velocità (tok/s) del server llama.cpp e stato del contesto",
+  "description": "yogaco: band above the prompt with the local model, llama.cpp server speed (tok/s) and context usage",
   "types": "./types/index.d.ts"
 }

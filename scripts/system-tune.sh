@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Ottimizzazioni di sistema per inferenza LLM su Yoga Slim 7 (Core Ultra 7 155H, 32 GB, Arc iGPU).
-# Uso:  sudo scripts/system-tune.sh apply     # applica (non persistente, tranne memlock)
-#       sudo scripts/system-tune.sh persist   # rende persistenti sysctl + memlock
-#       sudo scripts/system-tune.sh revert    # torna ai default
-#            scripts/system-tune.sh status    # mostra stato attuale
+# System tuning for LLM inference on the Yoga Slim 7 (Core Ultra 7 155H, 32 GB, Arc iGPU).
+# Usage: sudo scripts/system-tune.sh apply     # apply (not persistent, except memlock)
+#        sudo scripts/system-tune.sh persist   # make sysctl + memlock persistent
+#        sudo scripts/system-tune.sh revert    # back to defaults
+#             scripts/system-tune.sh status    # show the current state
 set -euo pipefail
 
 USER_NAME="${SUDO_USER:-$USER}"
@@ -24,25 +24,25 @@ status() {
 }
 
 apply() {
-  # Profilo performance: alza i limiti di potenza (PL1/PL2) e l'EPP -> più token/s.
+  # Performance profile: raises the power limits (PL1/PL2) and the EPP -> more tokens/s.
   powerprofilesctl set performance 2>/dev/null || echo performance > /sys/firmware/acpi/platform_profile
   for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do
     echo performance > "$f" 2>/dev/null || true
   done
-  # Il modello (13-20 GB) deve restare in RAM: evita che venga swappato.
+  # The model (13-20 GB) must stay in RAM: keep it from being swapped out.
   sysctl -q vm.swappiness=10
-  # Meno latenza nel riscrivere pagine sporche durante i download dei modelli.
+  # Less latency writing back dirty pages while downloading models.
   sysctl -q vm.dirty_background_ratio=5 vm.dirty_ratio=10
-  # THP su madvise: llama.cpp usa mmap, madvise è il compromesso corretto.
+  # THP on madvise: llama.cpp uses mmap, madvise is the right compromise.
   echo madvise > /sys/kernel/mm/transparent_hugepage/enabled
-  # i915: il watchdog (heartbeat 2.5s / preempt 7.5s) resetta la GPU durante i dispatch
-  # Vulkan lunghi dei MoE -> "vk::Queue::submit: ErrorDeviceLost". Allunghiamo i timeout.
+  # i915: the watchdog (heartbeat 2.5s / preempt 7.5s) resets the GPU during long Vulkan
+  # dispatches of MoE models -> "vk::Queue::submit: ErrorDeviceLost". Lengthen the timeouts.
   for e in /sys/class/drm/card*/engine/{rcs0,ccs0}; do
     [ -d "$e" ] || continue
     echo 60000 > "$e/preempt_timeout_ms"
     echo 20000 > "$e/heartbeat_interval_ms"
   done
-  echo "applicato"
+  echo "applied"
 }
 
 persist() {
@@ -51,13 +51,13 @@ vm.swappiness=10
 vm.dirty_background_ratio=5
 vm.dirty_ratio=10
 EOF
-  # Permette --mlock in llama.cpp (blocca i pesi in RAM).
+  # Allows --mlock in llama.cpp (locks the weights in RAM).
   cat > "$LIMITS_FILE" <<EOF
 $USER_NAME soft memlock unlimited
 $USER_NAME hard memlock unlimited
 EOF
   sysctl -q -p "$SYSCTL_FILE"
-  echo "persistito ($SYSCTL_FILE, $LIMITS_FILE) - memlock attivo dal prossimo login"
+  echo "persisted ($SYSCTL_FILE, $LIMITS_FILE) - memlock active from the next login"
 }
 
 revert() {
@@ -71,7 +71,7 @@ revert() {
     [ -d "$e" ] || continue
     echo 7500 > "$e/preempt_timeout_ms"; echo 2500 > "$e/heartbeat_interval_ms"
   done
-  echo "ripristinato"
+  echo "reverted"
 }
 
 case "${1:-status}" in
@@ -79,5 +79,5 @@ case "${1:-status}" in
   persist) persist ;;
   revert) revert; status ;;
   status) status ;;
-  *) echo "uso: $0 apply|persist|revert|status"; exit 1 ;;
+  *) echo "usage: $0 apply|persist|revert|status"; exit 1 ;;
 esac

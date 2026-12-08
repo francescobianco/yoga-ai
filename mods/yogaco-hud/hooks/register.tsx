@@ -5,12 +5,12 @@ type E = EngineInterface
 
 import type { YogacoHud } from '../types'
 
-// yogaco-hud: una riga sopra il prompt che dice che questa è una sessione yogaco
-// (Claude Code sul modello locale di yoga-ai) e mostra la velocità del server
-// llama.cpp e lo stato del contesto.
+// yogaco-hud: a band above the prompt saying this is a yogaco session
+// (Claude Code on yoga-ai's local model), showing the llama.cpp server's speed
+// and the context usage.
 //
-// Gira solo dove yogaco l'ha caricata (--plugin-dir) e, per sicurezza, solo se
-// l'ambiente ha YOGACO=1: altrove non disegna e non interroga nulla.
+// It runs only where yogaco loaded it (--plugin-dir) and, to be safe, only if
+// the environment has YOGACO=1: anywhere else it draws and queries nothing.
 
 const initial: YogacoHud = {
   active: false,
@@ -59,7 +59,7 @@ function bar(percent: number, width = 10): string {
   return '▰'.repeat(full) + '▱'.repeat(width - full)
 }
 
-// stato del modulo (riparte a ogni reload, come i timer)
+// module state (restarts at every reload, like the timers)
 let url = 'http://127.0.0.1:8080'
 let polling = false
 let prevMetrics: Metrics | null = null
@@ -85,7 +85,7 @@ async function getMetrics($: E): Promise<Metrics | null> {
   }
 }
 
-// velocità dell'ultima richiesta conclusa, dalla differenza dei contatori
+// speed of the last finished request, from the difference of the counters
 async function closeRequest($: E) {
   const m = await getMetrics($)
   if (!m) return
@@ -151,7 +151,7 @@ export const register: Register = on => {
       return next(e)
     }
     url = ((await $.env.get('ANTHROPIC_BASE_URL')) ?? url).replace(/\/+$/, '')
-    const model = (await $.env.get('ANTHROPIC_MODEL')) ?? 'modello locale'
+    const model = (await $.env.get('ANTHROPIC_MODEL')) ?? 'local model'
     await update($, hud, st => ({ ...st, active: true, model }))
     prevMetrics = await getMetrics($)
     $.clock.every(1000, () => {
@@ -167,8 +167,8 @@ export const register: Register = on => {
     }
     const { Box, Text } = $.ui.resolve(e)
 
-    // contesto: quello che Claude Code ha mandato all'ultima risposta, contro la
-    // finestra vera del server (CLAUDE_CODE_MAX_CONTEXT_TOKENS impostato da yogaco)
+    // context: what Claude Code sent for the last reply, against the server's
+    // real window (CLAUDE_CODE_MAX_CONTEXT_TOKENS set by yogaco)
     const { context } = await $.session.usage()
     const window = st.serverCtx ?? context.window
     const used = context.tokens ?? st.serverTokens
@@ -178,7 +178,7 @@ export const register: Register = on => {
     let state: string
     let stateColor = 'subtle'
     if (st.phase === 'offline') {
-      state = 'server spento'
+      state = 'server off'
       stateColor = 'error'
     } else if (st.phase === 'prefill') {
       state = '⏵ prefill…'
@@ -187,7 +187,7 @@ export const register: Register = on => {
       state = `✎ ${fmtRate(st.liveDecode)} tok/s`
       stateColor = 'claude'
     } else {
-      state = 'pronto'
+      state = 'ready'
     }
 
     const last: string[] = []
@@ -200,8 +200,8 @@ export const register: Register = on => {
         <Text color="claude" weight="bold">yogaco</Text>
         <Text dimColor> · {st.model} · </Text>
         <Text color={stateColor}>{state}</Text>
-        {last.length > 0 ? <Text dimColor> │ ultima: {last.join(' · ')}</Text> : null}
-        <Text dimColor> │ contesto </Text>
+        {last.length > 0 ? <Text dimColor> │ last: {last.join(' · ')}</Text> : null}
+        <Text dimColor> │ context </Text>
         <Text color={ctxColor}>
           {percent === null ? `– / ${fmtK(window)}` : `${fmtK(used as number)} / ${fmtK(window)} ${bar(percent)} ${percent}%`}
         </Text>

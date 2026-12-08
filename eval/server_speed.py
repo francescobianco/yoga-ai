@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Decode/prefill reali da llama-server (campo timings), con accettazione del draft se attivo.
+"""Real decode/prefill from llama-server (the timings field), plus draft acceptance when active.
+(The prompts are in Italian on purpose: they match the historical measurements.)
 
-Uso: python3 eval/server_speed.py [--base http://127.0.0.1:8080] [--runs 2]
+Usage: python3 eval/server_speed.py [--base http://127.0.0.1:8080] [--runs 2]
 """
 import argparse
 import json
