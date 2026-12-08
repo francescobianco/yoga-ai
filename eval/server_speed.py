@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Real decode/prefill from llama-server (the timings field), plus draft acceptance when active.
-(The prompts are in Italian on purpose: they match the historical measurements.)
+(Prompts in English since 2026-12-09; earlier measurements used Italian prompts.)
 
 Usage: python3 eval/server_speed.py [--base http://127.0.0.1:8080] [--runs 2]
 """
@@ -10,11 +10,11 @@ import statistics
 import urllib.request
 
 PROMPTS = {
-    "prosa": "Spiega in circa 250 parole come funziona la memoria virtuale in Linux.",
-    "codice": "Scrivi uno script Python che legge un CSV con colonne region,amount e stampa il totale "
-              "per regione, con argparse e gestione errori.",
-    "agent": "Elenca i comandi bash per: trovare i 5 file più grandi in /var/log, mostrare l'uso della "
-             "RAM, controllare lo spazio disco, e spiega brevemente ciascuno.",
+    "prose": "Explain in about 250 words how virtual memory works in Linux.",
+    "code": "Write a Python script that reads a CSV with columns region,amount and prints the total "
+            "per region, with argparse and error handling.",
+    "agent": "List the bash commands to: find the 5 largest files in /var/log, show RAM usage, "
+             "check disk space, and briefly explain each one.",
 }
 
 

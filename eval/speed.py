@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Measure real speed (prefill and decode separately) through LM Studio's native API.
-(The prompts are in Italian on purpose: they match the historical measurements.)
+(Prompts in English since 2026-12-09; earlier measurements used Italian prompts.)
 
 Usage: python3 eval/speed.py --model <identifier> [--runs 3]
 """
@@ -9,8 +9,8 @@ import json
 import statistics
 import urllib.request
 
-PROMPT_SHORT = "Scrivi una spiegazione di circa 300 parole su come funziona la memoria virtuale in Linux."
-PROMPT_LONG = ("Riassumi in 5 punti il testo seguente.\n\n" + "Il kernel Linux gestisce processi, memoria e dispositivi. " * 120)
+PROMPT_SHORT = "Write an explanation of about 300 words on how virtual memory works in Linux."
+PROMPT_LONG = ("Summarize the following text in 5 points.\n\n" + "The Linux kernel manages processes, memory and devices. " * 120)
 
 
 def run(base, model, prompt, max_tokens):
@@ -28,7 +28,7 @@ def main():
     ap.add_argument("--base", default="http://127.0.0.1:1234")
     ap.add_argument("--runs", type=int, default=3)
     a = ap.parse_args()
-    run(a.base, a.model, "ciao", 8)  # warm-up
+    run(a.base, a.model, "hello", 8)  # warm-up
     for name, p in (("short", PROMPT_SHORT), ("long-prompt", PROMPT_LONG)):
         tg, ttft = [], []
         for _ in range(a.runs):

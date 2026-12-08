@@ -5,8 +5,8 @@ Talks to any OpenAI-compatible endpoint (LM Studio :1234, llama-server :8080),
 gives the model tools (shell, read/write file) and has it solve real tasks inside a
 temporary sandbox. Every task is checked automatically.
 
-The system prompt, tool descriptions and tasks are in Italian on purpose: changing
-them would make new scores incomparable with the results/ history.
+Prompts are in English since 2026-12-09 (results with "prompt_lang": "en"); earlier
+results in results/ were produced with the original Italian prompts.
 
 Usage:
   python3 eval/agent_eval.py --model lfm25-24b-a2b [--base-url http://127.0.0.1:1234/v1] [--only cpu_model,csv_sum]
@@ -25,27 +25,27 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 SYSTEM = (
-    "Sei un agent che gira su un PC Linux (Ubuntu 24.04). Hai accesso a dei tool. "
-    "La directory di lavoro è la sandbox corrente: usa percorsi relativi. "
-    "Usa i tool per verificare i fatti invece di indovinare. "
-    "Quando hai finito, rispondi con una frase finale che contiene il risultato."
+    "You are an agent running on a Linux PC (Ubuntu 24.04). You have access to tools. "
+    "The working directory is the current sandbox: use relative paths. "
+    "Use the tools to check facts instead of guessing. "
+    "When you are done, reply with a final sentence that contains the result."
 )
 
 TOOLS = [
     {"type": "function", "function": {
         "name": "run_shell",
-        "description": "Esegue un comando bash nella sandbox e ritorna stdout+stderr (max 4000 caratteri).",
+        "description": "Runs a bash command in the sandbox and returns stdout+stderr (max 4000 characters).",
         "parameters": {"type": "object", "properties": {
-            "command": {"type": "string", "description": "Comando bash da eseguire"}},
+            "command": {"type": "string", "description": "Bash command to run"}},
             "required": ["command"]}}},
     {"type": "function", "function": {
         "name": "read_file",
-        "description": "Legge un file di testo.",
+        "description": "Reads a text file.",
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string"}}, "required": ["path"]}}},
     {"type": "function", "function": {
         "name": "write_file",
-        "description": "Scrive (sovrascrive) un file di testo.",
+        "description": "Writes (overwrites) a text file.",
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string"}, "content": {"type": "string"}},
             "required": ["path", "content"]}}},
@@ -61,10 +61,10 @@ def setup_fixture(d: Path):
         (d / "docs" / f"{n}.txt").write_text("x" * (i + 1) * 100)
     (d / "docs" / "big.log").write_text("y" * 5000)
     (d / "docs" / "note.md").write_text("# note\n")
-    (d / "sales.csv").write_text("region,amount\nnord,120.5\nsud,80\ncentro,99.5\nnord,100\n")
+    (d / "sales.csv").write_text("region,amount\nnorth,120.5\nsouth,80\ncenter,99.5\nnorth,100\n")
     (d / "calc.py").write_text(
-        "def media(xs):\n    return sum(xs) / len(xs) + 1\n\n"
-        "if __name__ == '__main__':\n    assert media([2, 4, 6]) == 4, media([2, 4, 6])\n    print('OK')\n")
+        "def mean(xs):\n    return sum(xs) / len(xs) + 1\n\n"
+        "if __name__ == '__main__':\n    assert mean([2, 4, 6]) == 4, mean([2, 4, 6])\n    print('OK')\n")
     (d / "config.ini").write_text("[server]\nhost = 0.0.0.0\nport = 8123\ndebug = true\n")
 
 
@@ -78,26 +78,26 @@ def _cpu():
 
 # Each task: id, prompt, check(answer, sandbox) -> bool
 TASKS = [
-    ("arith_no_tool", "Quanto fa 17*23? Rispondi solo con il numero.",
+    ("arith_no_tool", "What is 17*23? Answer with the number only.",
      lambda a, d: "391" in a),
-    ("cpu_model", "Che modello di CPU ha questo computer?",
+    ("cpu_model", "What CPU model does this computer have?",
      lambda a, d: re.search(r"155H", a) is not None or _cpu().lower() in a.lower()),
-    ("count_txt", "Quanti file .txt ci sono nella cartella docs?",
-     lambda a, d: re.search(r"\b5\b|cinque", a.lower()) is not None),
-    ("largest_file", "Qual è il file più grande nella cartella docs? Dimmi il nome.",
+    ("count_txt", "How many .txt files are in the docs folder?",
+     lambda a, d: re.search(r"\b5\b|five", a.lower()) is not None),
+    ("largest_file", "What is the largest file in the docs folder? Tell me its name.",
      lambda a, d: "big.log" in a),
-    ("csv_sum", "Calcola il totale della colonna amount in sales.csv solo per la regione nord.",
+    ("csv_sum", "Compute the total of the amount column in sales.csv for the north region only.",
      lambda a, d: re.search(r"220[.,]5", a) is not None),
-    ("read_config", "Su che porta è configurato il server in config.ini?",
+    ("read_config", "Which port is the server configured on in config.ini?",
      lambda a, d: "8123" in a),
-    ("fix_bug", "Lo script calc.py fallisce. Trova il bug, correggilo e verifica che stampi OK.",
+    ("fix_bug", "The script calc.py fails. Find the bug, fix it and check that it prints OK.",
      lambda a, d: _run("python3 calc.py", d).strip() == "OK"),
-    ("write_script", "Crea uno script hello.py che stampa esattamente 'ciao mondo' ed eseguilo.",
-     lambda a, d: _run("python3 hello.py", d).strip() == "ciao mondo"),
-    ("edit_config", "In config.ini imposta debug a false senza toccare il resto.",
+    ("write_script", "Create a script hello.py that prints exactly 'hello world' and run it.",
+     lambda a, d: _run("python3 hello.py", d).strip() == "hello world"),
+    ("edit_config", "In config.ini set debug to false without touching anything else.",
      lambda a, d: re.search(r"debug\s*=\s*false", (d / "config.ini").read_text()) is not None
      and "8123" in (d / "config.ini").read_text()),
-    ("ram_total", "Quanta RAM totale ha questo PC, in GB arrotondati?",
+    ("ram_total", "How much total RAM does this PC have, in rounded GB?",
      lambda a, d: re.search(r"\b(3[0-2])\b", a) is not None),
 ]
 
@@ -121,17 +121,17 @@ def exec_tool(name, args, d: Path):
         if name == "run_shell":
             cmd = args["command"]
             if DENY.search(cmd):
-                return "ERRORE: comando non permesso in questo test"
+                return "ERROR: command not allowed in this test"
             p = subprocess.run(cmd, cwd=d, shell=True, capture_output=True, text=True, timeout=20)
-            return (p.stdout + p.stderr)[:4000] or "(nessun output)"
+            return (p.stdout + p.stderr)[:4000] or "(no output)"
         if name == "read_file":
             return (d / args["path"]).read_text()[:4000]
         if name == "write_file":
             (d / args["path"]).write_text(args["content"])
             return "ok"
-        return f"ERRORE: tool sconosciuto {name}"
+        return f"ERROR: unknown tool {name}"
     except Exception as e:  # the model must see the error and correct itself
-        return f"ERRORE: {e}"
+        return f"ERROR: {e}"
 
 
 def run_task(task, base_url, model, temperature, max_steps):
@@ -161,7 +161,7 @@ def run_task(task, base_url, model, temperature, max_steps):
                     out = exec_tool(c["function"]["name"], args, d)
                 except (json.JSONDecodeError, KeyError) as e:
                     stats["bad_calls"] += 1
-                    out = f"ERRORE: argomenti non validi ({e})"
+                    out = f"ERROR: invalid arguments ({e})"
                 messages.append({"role": "tool", "tool_call_id": c.get("id", ""), "content": out})
         # "thinking" models put their reasoning in <think>: strip it before the check
         answer = re.sub(r"<think>.*?</think>", "", stats["answer"], flags=re.S)
@@ -203,7 +203,7 @@ def main():
     passed = sum(r["passed"] for r in results)
     tok = sum(r["completion_tokens"] for r in results)
     gen = sum(r["gen_time"] for r in results)
-    summary = {"model": a.model, "date": time.strftime("%Y-%m-%d %H:%M"),
+    summary = {"model": a.model, "prompt_lang": "en", "date": time.strftime("%Y-%m-%d %H:%M"),
                "score": f"{passed}/{len(results)}", "avg_wall_s": round(sum(r["wall"] for r in results) / len(results), 1),
                "tok_per_s_e2e": round(tok / gen, 1) if gen else 0, "tasks": results}
     out = ROOT / "results" / f"agent-{a.model}{'-' + a.tag if a.tag else ''}-{time.strftime('%Y%m%d-%H%M')}.json"
