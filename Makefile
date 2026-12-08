@@ -1,11 +1,11 @@
-# yoga-ai - comandi rapidi
-# make test-pi            apre pi-agent sul modello locale più veloce (avvia il server se serve)
-# make test-pi DIR=~/x    ... con pi che lavora nella cartella ~/x
-# make serve / stop       gestisce llama-server in background
-# make eval / speed       benchmark agentico / velocità
+# yoga-ai - shortcuts
+# make test-pi            open pi (coding agent) on the local model (starts the server if needed)
+# make test-pi DIR=~/x    ... with pi working in ~/x
+# make serve / stop       run llama-server in the background (MODEL=, CTX=, NP=)
+# make eval / speed       agent benchmark / speed benchmark
 #
-# llama-server gira in una unit systemd separata (yoga-llama): se la RAM finisce, l'OOM killer
-# ferma solo il server e non il terminale/IDE da cui è stato lanciato (OOMPolicy=stop di GNOME).
+# llama-server runs in its own systemd unit (yoga-llama): if RAM runs out, the OOM killer
+# stops only the server, not the terminal/IDE that launched it (GNOME's OOMPolicy=stop).
 
 MODEL ?= lfm25-24b-a2b
 CTX   ?= 32768

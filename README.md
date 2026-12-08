@@ -1,102 +1,163 @@
+<div align="center">
+
 # yoga-ai
 
-Banco di prova per LLM locali su **Lenovo Yoga Slim 7 14IMH9**.
-**Obiettivo:** trovare il modello più intelligente e utile da usare come *agent* per questo PC
-che giri interamente in locale.
+**A local coding agent on a thin-and-light Intel laptop.**<br>
+Tuned llama.cpp, quantization layouts and agent tooling that turn a **Core Ultra 7 155H** laptop into a machine that runs
+a 35B-parameter MoE model fully offline, fast enough to drive an autonomous coding agent.
 
-## Hardware
+[![Hardware](https://img.shields.io/badge/hardware-Core%20Ultra%207%20155H-0071C5?logo=intel&logoColor=white)](#-the-machine)
+[![GPU](https://img.shields.io/badge/iGPU-Arc%20Xe--LPG%20(Meteor%20Lake)-0071C5?logo=intel&logoColor=white)](#-the-machine)
+[![Backend](https://img.shields.io/badge/backend-Vulkan%20%2B%20Mesa%20ANV-AC162C?logo=vulkan&logoColor=white)](#-what-made-the-difference)
+[![Engine](https://img.shields.io/badge/engine-llama.cpp%20%2B%208%20patches-8A2BE2)](patches/)
+[![Agent eval](https://img.shields.io/badge/agent%20eval-10%2F10-2EA44F)](#-supported-models)
+[![Offline](https://img.shields.io/badge/runs-100%25%20offline-2EA44F)](#-yogaco-claude-code-on-the-local-model)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+
+<br>
+
+| 🧠 Qwen4-35B-A3B "yoga" | ⚡ decode | 📥 prefill | 🪟 context | ✅ agent eval |
+|:---:|:---:|:---:|:---:|:---:|
+| 35B total · 3B active | **17 tok/s** (20-22 with MTP) | **200 tok/s** · 150 at 8k | **64k** | **10 / 10** |
+
+</div>
+
+---
+
+## 👋 Do you have a laptop like this one?
+
+If your machine has an **Intel Core Ultra 1st gen (Meteor Lake: 125H / 155H / 165H / 185H)** with the integrated **Arc
+graphics** and 32 GB of RAM, this repo is for you. The **Lenovo Yoga Slim 7 14IMH9** we tune on shares its platform with many 2024
+laptops: ASUS Zenbook 14 UX3405MA, Lenovo ThinkBook 14+ 2024, Dell Latitude 5450 and others. The model catalog, the llama.cpp
+patches and the quantization layouts here should work on all of them with little or no change.
+
+No discrete GPU, no cloud: the integrated GPU shares the system memory, so **memory bandwidth decides how fast a model can go**.
+The winning recipe is a **Mixture-of-Experts model with few active parameters**, a quantization layout that only uses
+the kernels that are fast on Xe-LPG, and a llama.cpp build patched for this GPU.
+
+> 💬 Running a similar machine? Open an [issue](https://github.com/francescobianco/yoga-ai/issues) with your numbers:
+> benchmarks from other Meteor Lake laptops are very welcome.
+
+## 💻 The machine
 
 | | |
 |---|---|
-| CPU | Intel Core Ultra 7 155H: 6 P-core (cpu 0-11 con HT), 8 E-core (12-19), 2 LP-E (20-21). AVX2 + AVX-VNNI |
-| RAM | 32 GB LPDDR5x condivisa (circa 23 GB visibili come heap Vulkan) |
-| GPU | Intel Arc (Meteor Lake, 8 Xe-core) con driver Mesa ANV e Vulkan 1.4 |
-| NPU | Intel NPU (`/dev/accel/accel0`), oggi non usata da llama.cpp |
+| **Laptop** | Lenovo Yoga Slim 7 14IMH9 |
+| **CPU** | Intel Core Ultra 7 155H: 6 P-cores (HT) + 8 E-cores + 2 LP E-cores, AVX2 + AVX-VNNI |
+| **GPU** | Intel Arc integrated, Meteor Lake, 8 Xe-cores (Xe-LPG), no matrix cores, Mesa ANV / Vulkan 1.4 |
+| **RAM** | 32 GB LPDDR5x shared with the GPU (~23 GB usable as Vulkan heap, ~75-90 GB/s real) |
+| **NPU** | Intel NPU (`/dev/accel/accel0`): not used, decode is bandwidth-bound |
+| **OS** | Ubuntu, Linux 7.x |
 
-Su questo hardware conviene puntare su modelli **MoE con pochi parametri attivi**
-(es. LFM2.5-24B-A2B, con 2B attivi): la banda di memoria è il collo di bottiglia, e sono i
-parametri attivi (non quelli totali) a decidere quanti token/s si ottengono.
+## 🧩 Supported models
 
-## Struttura
+Every model here is measured on this laptop, plugged in, `balanced` power profile, with **our** llama.cpp build.
+The agent score comes from [`eval/agent_eval.py`](eval/agent_eval.py): 10 real tasks with shell and file tools, each
+checked automatically.
 
-```
-models.conf             registro dei modelli da testare (nome | file | URL)
-scripts/model.sh        pull / load / unload via LM Studio (lms)
-scripts/system-tune.sh  ottimizzazioni di sistema (profilo performance, swappiness, memlock)
-scripts/build-llama.sh  (opzionale) llama.cpp compilato da sorgente con Vulkan + -march=native
-eval/agent_eval.py      benchmark agentico: tool calling su compiti reali + velocità
-results/                risultati JSON di ogni run
-```
+| | Model | Quant | Size | Decode | Prefill | Agent | Notes |
+|:---:|---|---|---:|---:|---:|:---:|---|
+| ⭐ | **Qwen4-35B-A3B "yoga"** | yoga layout (K-quants, from Q8_0 + imatrix) | 20.8 GB | **17 tok/s** · 20-22 with MTP | **200 tok/s** · 150 at 8k | **10/10** | **reference model**: smartest that runs well here |
+| ✅ | Qwen4-35B-A3B | Unsloth UD-IQ4_XS | 20.5 GB | 11 tok/s · 12.5-13 with MTP | n/a | n/a | original layout; IQ kernels are slow on Xe-LPG |
+| ✅ | **LFM2.5-24B-A2B** | QAD-Q4_0 | 13.6 GB | **22.5 tok/s** | ~310 tok/s | **10/10** | fastest; great when you need speed over depth |
+| 🧪 | LFM2.5-24B-A2B "yoga" | QAD-Q4_0 + q8_0 head | 13.6 GB | 25.5 tok/s | +22% | 9/10 | experimental: one task fails consistently |
+| ✅ | Qwen3-4B | Q4_K_M | 2.5 GB | 14.5 tok/s | n/a | 8/10 | small fallback |
 
-## Uso
+⭐ reference · ✅ supported · 🧪 experimental
 
-```bash
-sudo scripts/system-tune.sh apply      # prima di ogni sessione di test (meglio con l'alimentatore collegato)
-sudo scripts/system-tune.sh persist    # una tantum: swappiness + memlock permanenti
+**Coming next** (from the [roadmap](docs/qwen4-35b-a3b-tuning.md)):
+- a lighter Qwen4 "yoga" layout (~1.6 GB read per token instead of ~2.3) for 25-30 tok/s;
+- a quality check of the LFM2.5 "yoga" head (KL divergence + agent eval).
 
-scripts/model.sh pull lfm25-24b-a2b    # scarica e importa in LM Studio
-scripts/build-llama.sh                 # llama.cpp + Vulkan SDK glslc (int dot)
-scripts/model.sh serve lfm25-24b-a2b   # llama-server ottimizzato su :8080 (consigliato)
-scripts/model.sh load lfm25-24b-a2b    # alternativa: LM Studio su :1234
-python3 eval/agent_eval.py --model lfm25-24b-a2b --base-url http://127.0.0.1:8080/v1
-python3 eval/server_speed.py           # decode/prefill reali da llama-server
-```
+Want another model tested? Open an issue: MoE models with ≤3B active parameters and ≤22 GB on disk fit this machine.
 
-Per aggiungere un modello basta aggiungere una riga a `models.conf`.
+> **Note:** Qwen4-35B-A3B also needs its 11.5 GB n-gram table (second GGUF file), which stays on the SSD and is
+> read through mmap. The Qwen4 "yoga" file is not downloadable. It is generated locally from the Q8_0 release plus an imatrix with
+> [`scripts/retype.py`](scripts/retype.py); the recipe is in [docs/qwen4-35b-a3b-tuning.md](docs/qwen4-35b-a3b-tuning.md).
 
-### Make
+## 🚀 Quick start
 
 ```bash
-make test-pi              # apre pi-agent sul modello locale più veloce (avvia llama-server se serve)
-make test-pi DIR=~/progetto
-make serve | stop | status | eval | speed | build
+git clone https://github.com/francescobianco/yoga-ai && cd yoga-ai
+
+sudo scripts/system-tune.sh apply           # power profile, swappiness, memlock (plug in the charger)
+scripts/build-llama.sh                      # llama.cpp + Vulkan SDK glslc + our patches
+scripts/model.sh pull lfm25-24b-a2b         # download a model listed in models.conf
+
+make serve MODEL=lfm25-24b-a2b CTX=32768    # OpenAI-compatible llama-server on :8080 (isolated systemd unit)
+make status | make stop
 ```
 
-`make test-pi` usa una configurazione di pi isolata in `pi/agent/` (`PI_CODING_AGENT_DIR`), quindi
-`~/.pi/agent` non viene toccato. Le sessioni restano in `pi/agent/sessions/`, che è nel gitignore.
+Then point any OpenAI-compatible client at `http://127.0.0.1:8080/v1`, or use one of the agents below.
+To add a model, add one line to [`models.conf`](models.conf).
 
-## Runtime
+## 🤖 yogaco: Claude Code on the local model
 
-Il motore principale è il **nostro llama.cpp** (`scripts/build-llama.sh` + `scripts/model.sh serve`).
-LM Studio (`~/.lmstudio/bin/lms`, runtime `llama.cpp-linux-x86_64-vulkan-avx2`) resta come alternativa,
-ma qui è circa 1,8 volte più lento e va in GPU hang sui MoE grandi. `scripts/build-llama.sh` compila
-llama.cpp aggiornato all'ultimo master, utile quando un modello nuovo richiede un'architettura
-non ancora supportata da LM Studio. `agent_eval.py` funziona con qualsiasi endpoint
-OpenAI-compatibile (`--base-url http://127.0.0.1:8080/v1` per llama-server).
+[`scripts/yogaco.sh`](scripts/yogaco.sh) runs **Claude Code against the local model**: the whole agent harness, no
+cloud model, no telemetry.
 
-## Benchmark agentico
+```bash
+ln -s "$PWD/scripts/yogaco.sh" ~/.local/bin/yogaco
+yogaco                                      # starts the server if needed, then Claude Code
+```
 
-`eval/agent_eval.py` dà al modello tre tool (`run_shell`, `read_file`, `write_file`) e
-10 compiti, ognuno in una sandbox temporanea con verifica automatica: aritmetica senza tool,
-info di sistema (CPU, RAM), file system, CSV, lettura e modifica di config, bug fix,
-scrittura ed esecuzione di uno script. Per ogni compito misura passaggi, chiamate ai tool,
-chiamate malformate, tempo e token/s.
+- It uses a separate config folder (`~/.claude-yoga`), so your normal Claude Code login, settings and memory stay untouched.
+- It reads the real context window from the server and trims the system prompt to the essential tools: tool definitions
+  were 64% of the prompt, and prefill is the expensive part on an iGPU.
+- The [`yogaco-hud`](mods/yogaco-hud) mod adds a status band above the prompt: model, live tok/s, prefill/decode speed of
+  the last turn and context usage.
 
-> I comandi girano davvero su questa macchina (cwd = sandbox in /tmp). Una denylist blocca
-> sudo, rete e `rm -rf /`, ma non è un sandbox di sicurezza vero.
+There is also `make test-pi` for [pi](https://github.com/badlogic/pi-mono) with an isolated config in `pi/agent/`.
 
-## Risultati
+## 🔧 What made the difference
 
-Misure del 2026-10-24, profilo energetico `balanced` (prima di `system-tune.sh apply`), con alimentatore collegato.
+| Change | Gain | Where |
+|---|---|---|
+| Vulkan SDK `glslc` instead of Ubuntu's: enables integer dot product (DP4a) | **1.8×** decode | `scripts/build-llama.sh` |
+| GPU-side sampling (`--backend-sampling`), forced on in the server | **+39%** | patch 0003 |
+| Flash-attention prefill kernel written for Xe-LPG (no matrix cores) | **2.6×** FA, prefill **+40%** at 8k, **+80%** at 16k | patch 0006 |
+| "yoga" quant layout: only kernels that are fast on Xe-LPG, q8_0 vocab head | **+13%** decode, **+22%** prefill | `scripts/retype.py` |
+| MTP speculative decoding, 1 draft token | **+16-25%** decode | `models.conf` |
+| Small-batch mat-vec in chunks, fused hyper-connection ops | +5-10% prefill, ~+2% decode | patches 0004, 0005 |
+| One server slot + RAM prompt cache: a side request does not evict the agent's KV | no full re-prefill between turns | `scripts/model.sh` |
 
-| Modello | Quant | Engine | Score agent | Decode tok/s | s/task | Note |
-|---|---|---|---|---|---|---|
-| **LFM2.5-24B-A2B** | QAD-Q4_0 (13,6 GB) | **llama.cpp nostro**, `-bs` | **10/10** | **22,5** (bench 23,9) | **34** | modello consigliato attuale |
-| LFM2.5-24B-A2B "yoga" | QAD-Q4_0 + testa q8_0 | llama.cpp nostro, `-bs` | 9/10 ⚠️ | **25,5** (bench 25,4) | 30 | sperimentale: `csv_sum` sbaglia 4 volte su 4, vedi docs |
-| LFM2.5-24B-A2B | UD-Q3_K_XL (Unsloth) | llama.cpp nostro | n/d | 13,5 (bench) | n/d | expert IQ3_XXS: kernel lenti su Intel |
-| LFM2.5-24B-A2B | QAD-Q4_0 | llama.cpp nostro, senza `-bs` | 10/10 | 16,2 | 43 | |
-| LFM2.5-24B-A2B | QAD-Q4_0 | LM Studio Vulkan | n/d | GPU hang | n/d | `ErrorDeviceLost` (watchdog i915) |
-| LFM2.5-24B-A2B | QAD-Q4_0 | LM Studio CPU | n/d | 3,5 | n/d | |
-| LFM2.5-24B-A2B + DSpark | draft F16 | llama.cpp nostro | n/d | 3,2 | n/d | accettazione 25-31%, la verifica costa troppo sull'iGPU |
-| Qwen3-4B | Q4_K_M | llama.cpp nostro | n/d | 14,5 (bench) | n/d | |
-| Qwen3-4B | Q4_K_M | LM Studio Vulkan | 8/10 | circa 8 | 112 | thinking lungo |
+**Where the time goes now.** A decode token takes ~60 ms. About **23 ms are GPU barriers** between dependent ops
+(~1400 per token, ~16 µs each on Xe-LPG); without them the same work runs at 27.7 tok/s. The next gains come from
+shortening the dependency chain, not from faster matmuls. Patch 0007 adds the tools to measure this (`GGML_VK_SKIP`,
+`GGML_VK_BARRIER`, barrier causes in `GGML_VK_SYNC_LOGGER`).
 
-### Cosa ha fatto la differenza
-1. **glslc del Vulkan SDK** invece di quello di Ubuntu: abilita `GL_EXT_integer_dot_product` (DP4a). Vale 1,8x sulla stessa iGPU.
-2. **`--backend-sampling`**: campionamento su GPU, evita la sincronizzazione per token. Vale +39% in llama-server.
-3. Peggiorano invece: `GGML_VK_FORCE_MMVQ=1` (-10% su Q4_0) e lo speculative DSpark (5x più lento).
-4. Prefill: `-ub 512` dà circa 310 tok/s su 2k token, senza GPU hang.
-5. **Testa del vocabolario in q8_0** (`scripts/retype-head.sh`): il mat-vec q6_K su Intel è lentissimo (20 ms/token su 75). In q8_0 dà +13% in decode e +22% in prefill. Ha però un effetto sulla qualità ancora da verificare.
+**Power limits matter.** With the `balanced` profile the GPU drops from 2250 to ~1700 MHz after ~15 s of load,
+so long prefills run 10-25% slower than short benchmarks suggest.
 
-Il diario completo delle misure è in [docs/vulkan-xe-lpg-tuning.md](docs/vulkan-xe-lpg-tuning.md). Le patch a llama.cpp
-stanno in `patches/` e `build-llama.sh` le applica.
+## 📁 Repository layout
+
+```
+models.conf              model registry: name | file | URL | extra server args
+scripts/model.sh         pull / serve / load models (our llama-server or LM Studio)
+scripts/build-llama.sh   build llama.cpp with Vulkan and apply patches/
+scripts/retype.py        build a "yoga" quant layout from a high-precision GGUF
+scripts/system-tune.sh   power profile, swappiness, memlock
+scripts/yogaco.sh        Claude Code on the local model
+mods/yogaco-hud/         Claude Code mod: speed and context band for yogaco
+patches/                 llama.cpp patches (Vulkan kernels, fusions, server, diagnostics)
+eval/                    agent benchmark and speed scripts
+results/                 JSON results of every agent run
+docs/                    detailed tuning logs (in Italian, for now)
+```
+
+## 📚 Deep dives
+
+- [Qwen4-35B-A3B tuning log](docs/qwen4-35b-a3b-tuning.md): quant layouts, kernel profiles, flash attention, barriers
+- [Vulkan on Xe-LPG tuning log](docs/vulkan-xe-lpg-tuning.md): build flags, mat-vec tuning, LM Studio comparison
+- [Original README (Italian)](docs/README.it.md)
+
+The docs are in Italian for now; English versions are welcome as PRs.
+
+## 🤝 Contributing
+
+Measurements from other Meteor Lake or Arrow Lake laptops, new model candidates and translations are the most useful
+contributions. Please include laptop model, RAM, kernel and Mesa version, power profile and whether you were plugged in.
+
+## 📄 License
+
+[MIT](LICENSE) © Francesco Bianco
